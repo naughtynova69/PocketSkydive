@@ -1,6 +1,6 @@
 # PocketRadix & PocketSkydive — Master Context & Handoff Dossier
 
-**Last Updated:** December 15, 2026 | **Repo:** `https://github.com/naughtynova69/PocketRadix` (`main`)
+**Last Updated:** December 15, 2026 | **Repo:** `https://github.com/naughtynova69/PocketSkydive` (`main`)
 
 This document captures the complete, verified state of the project so any researcher, reviewer, or future coding session can resume with zero context loss.
 

@@ -1,7 +1,7 @@
 # Late-2026 Local LLMs, Decision Models & OpenAI Skydive Teardown
 ## Deep Research Dossier for **PocketSkydive** (`PocketRadix` + `FlashLookaheadMoE`)
 
-**Date:** December 2026 | **Repository:** `https://github.com/naughtynova69/PocketRadix`
+**Date:** December 2026 | **Repository:** `https://github.com/naughtynova69/PocketSkydive`
 
 ---
 

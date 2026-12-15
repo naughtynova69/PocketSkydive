@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f172a,50:1e3a8a,100:06b6d4&height=210&section=header&text=PocketRadix%20%E2%80%A2%20Q4Steer&fontSize=52&fontColor=ffffff&fontAlignY=38&desc=Tiered-Memory%20Mobile-to-TPU%20Inference%20%7C%20Decoder-Free%20GUI-JEPA%20Agents&descAlignY=62&descSize=16&animation=fadeIn" alt="PocketRadix Banner" width="100%" />
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f172a,50:1e3a8a,100:06b6d4&height=210&section=header&text=PocketSkydive%20%E2%80%A2%20PocketRadix&fontSize=50&fontColor=ffffff&fontAlignY=38&desc=Local%20Sub-10ms%20Phone%20Operator%20%7C%20Tiered-Memory%20MoE%20%7C%20GUI-JEPA&descAlignY=62&descSize=16&animation=fadeIn" alt="PocketSkydive Banner" width="100%" />
 
 <table>
   <tr>
@@ -10,7 +10,7 @@
       <code>Q4STEER // UNIT-04</code>
     </td>
     <td align="left">
-      <h3>Unified Tiered-Memory Inference (<code>PocketRadix</code> + <code>RetroFlashKV</code>), Decoder-Free <code>GUI-JEPA</code> Phone Agents &amp; Subspace-Fused <code>Q4Steer</code></h3>
+      <h3><b>PocketSkydive</b>: Local Sub-10ms Phone/Desktop Operator, <code>FlashLookaheadMoE</code>, <code>PocketRadix</code> &amp; <code>Q4Steer</code></h3>
       <p>
         <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=15&duration=2600&pause=1100&color=38BDF8&vCenter=true&width=640&height=32&lines=%3E+PocketRadix+C%2B%2B17%3A+82.85%25+Hot-Expert+VRAM+Hit+%2B+4KiB+SSD-as-VRAM;%3E+UI-Delta+RadixAttention%3A+91.0%25+Prefix+Reuse+(15.9x+TTFT+Cut);%3E+GUI-JEPA+Reflex+Policy%3A+1.98ms%2Fstep+with+0+Decoded+LLM+Tokens;%3E+Q4Steer+Tesla+T4%3A+47.31+tok%2Fs+%7C+100%2F100+Exact+Logit+Parity" alt="Live Terminal Metrics" />
       </p>

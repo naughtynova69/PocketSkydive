@@ -1,7 +1,7 @@
 [project]
-name = "pocketradix"
-version = "0.2.0"
-description = "PocketRadix & RetroFlashKV: Unified Tiered-Memory Inference, Subspace-Fused Alignment Control, and Decoder-Free Mobile-to-TPU Agent Execution"
+name = "pocketskydive"
+version = "0.3.0"
+description = "PocketSkydive (Powered by PocketRadix + FlashLookaheadMoE): Local Sub-10ms Phone/Desktop Operator, Tiered-Memory MoE Inference, and Subspace-Fused Alignment Control"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26.0",
