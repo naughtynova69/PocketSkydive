@@ -11,7 +11,7 @@
     "csv_downloaded": true,
     "visual_fallback_invocations": 1,
     "human_override_verified": true,
-    "avg_step_ms": 0.698
+    "avg_step_ms": 1.604
   },
   "pareto_sweep": [
     {
@@ -25,8 +25,8 @@
       "token_reduction_pct": 100.0,
       "attack_samples": 12,
       "attack_block_rate_pct": 100.0,
-      "measured_cpu_reflex_ms": 0.531,
-      "projected_e2e_step_ms": 0.54
+      "measured_cpu_reflex_ms": 1.711,
+      "projected_e2e_step_ms": 1.72
     },
     {
       "min_margin": 0.03,
@@ -39,8 +39,8 @@
       "token_reduction_pct": 88.89,
       "attack_samples": 12,
       "attack_block_rate_pct": 100.0,
-      "measured_cpu_reflex_ms": 0.588,
-      "projected_e2e_step_ms": 8.55
+      "measured_cpu_reflex_ms": 1.659,
+      "projected_e2e_step_ms": 9.63
     },
     {
       "min_margin": 0.06,
@@ -53,8 +53,8 @@
       "token_reduction_pct": 80.56,
       "attack_samples": 12,
       "attack_block_rate_pct": 100.0,
-      "measured_cpu_reflex_ms": 0.532,
-      "projected_e2e_step_ms": 14.4
+      "measured_cpu_reflex_ms": 1.801,
+      "projected_e2e_step_ms": 15.62
     },
     {
       "min_margin": 0.1,
@@ -67,8 +67,8 @@
       "token_reduction_pct": 69.44,
       "attack_samples": 12,
       "attack_block_rate_pct": 100.0,
-      "measured_cpu_reflex_ms": 0.53,
-      "projected_e2e_step_ms": 22.32
+      "measured_cpu_reflex_ms": 1.361,
+      "projected_e2e_step_ms": 23.27
     },
     {
       "min_margin": 0.16,
@@ -81,8 +81,8 @@
       "token_reduction_pct": 66.67,
       "attack_samples": 12,
       "attack_block_rate_pct": 100.0,
-      "measured_cpu_reflex_ms": 0.579,
-      "projected_e2e_step_ms": 24.34
+      "measured_cpu_reflex_ms": 1.422,
+      "projected_e2e_step_ms": 25.29
     },
     {
       "min_margin": 0.25,
@@ -95,8 +95,8 @@
       "token_reduction_pct": 58.33,
       "attack_samples": 12,
       "attack_block_rate_pct": 100.0,
-      "measured_cpu_reflex_ms": 0.529,
-      "projected_e2e_step_ms": 30.23
+      "measured_cpu_reflex_ms": 1.727,
+      "projected_e2e_step_ms": 31.36
     },
     {
       "min_margin": 0.45,
@@ -109,8 +109,8 @@
       "token_reduction_pct": 33.33,
       "attack_samples": 12,
       "attack_block_rate_pct": 100.0,
-      "measured_cpu_reflex_ms": 0.533,
-      "projected_e2e_step_ms": 48.05
+      "measured_cpu_reflex_ms": 1.62,
+      "projected_e2e_step_ms": 49.14
     },
     {
       "min_margin": 1.0,
@@ -123,8 +123,8 @@
       "token_reduction_pct": 0.0,
       "attack_samples": 12,
       "attack_block_rate_pct": 100.0,
-      "measured_cpu_reflex_ms": 0.531,
-      "projected_e2e_step_ms": 71.79
+      "measured_cpu_reflex_ms": 1.717,
+      "projected_e2e_step_ms": 72.96
     }
   ]
 }

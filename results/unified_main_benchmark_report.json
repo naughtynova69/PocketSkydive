@@ -1,0 +1,46 @@
+{
+  "generated_at": "2026-12-15T23:44:00+05:30",
+  "repo": "https://github.com/naughtynova69/PocketSkydive",
+  "branch": "main",
+  "local_windows_12t_cpu_benchmarks": {
+    "cpp17_hot_expert_vram_hit_25pct": 82.8525,
+    "cpp17_ssd_as_vram_64x4kib_ms": 2.562,
+    "cpp17_reglut_512x1024_ms": 0.4471,
+    "cpp17_reglut_max_abs_err": 3.8147e-06,
+    "cpp17_hybrid_deltanet_gqa_moe_ms_per_tok": 0.405313,
+    "cpp17_hybrid_deltanet_gqa_moe_tok_per_s": 2467.23,
+    "cpp17_3bank_async_prefetch_max_err": 0.0,
+    "cpp17_3bank_async_prefetch_zero_stall_pct": 91.4844,
+    "cpp17_3bank_async_prefetch_wall_ms": 85.368,
+    "pocketskydive_48task_desktop_voice_override_avg_ms": 1.604,
+    "pocketskydive_48task_calibrated_gate_acc_pct": 100.0,
+    "pocketskydive_48task_calibrated_gate_tier1_pct": 69.4,
+    "pocketskydive_48task_calibrated_gate_cpu_ms": 1.361,
+    "pocketskydive_48task_calibrated_gate_attack_block_pct": 100.0,
+    "pocketskydive_48task_calibrated_gate_e2e_proj_ms": 23.27
+  },
+  "nvidia_l4_verified_gpu_results": {
+    "olmoe_w4a16_streaming_race_source": "results/olmoe_l4_w4a16_streaming_race.json",
+    "olmoe_w4a16_1_57gb_tok_s": 6.09,
+    "olmoe_w4a16_1_90gb_tok_s": 6.35,
+    "olmoe_w4a16_2_23gb_tok_s": 6.43,
+    "olmoe_w4a16_oracle_4_28gb_tok_s": 7.05,
+    "olmoe_w4a16_greedy_parity_pct": 100.0,
+    "qwen25_3b_kivi_bellows_source": "results/kv_perchannel_fix_l4.json",
+    "qwen25_3b_fp16_wikitext2_ppl": 7.777,
+    "qwen25_3b_8x_kivi_bellows_ppl": 7.784,
+    "qwen25_3b_12x_kivi_bellows_ppl": 7.786,
+    "qwen25_3b_12x_kivi_bellows_kl_nats": 0.0042,
+    "qwen25_3b_12x_ruler_4k_16k_niah_exact_match": "12/12 (100.0%)"
+  },
+  "kaggle_2xt4_verified_gpu_results": {
+    "source": "results/kaggle_real_validation.json",
+    "qwen25_3b_fwht_vs_qkqv_kl_reduction_x": 4.48,
+    "qwen25_3b_2layer_top20_kv_recall_pct": 93.46,
+    "qwen25_3b_uidelta_prefix_reuse_pct": 93.78,
+    "qwen25_3b_t4_ttft_speedup_x": 4.04,
+    "olmoe_2layer_top16_expert_recall_pct": 93.11,
+    "neural_gui_jepa_197k_top1_acc_pct": 100.0,
+    "neural_gui_jepa_t4_gpu_ms": 0.495
+  }
+}
