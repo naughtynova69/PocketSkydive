@@ -1,0 +1,102 @@
+{
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "gpu_name": "NVIDIA L4",
+  "rows": [
+    {
+      "scheme": "FP16",
+      "compression_x": 1.0,
+      "bits_per_elem": 16.0,
+      "wikitext2_ppl": 7.7773,
+      "delta_ppl_vs_fp16": 0.0,
+      "mean_token_kl_nats": 0.0,
+      "niah_4k_pct": 100.0,
+      "niah_8k_pct": 100.0,
+      "niah_16k_pct": 100.0,
+      "niah_overall_pct": 100.0
+    },
+    {
+      "scheme": "FWHT_PerTok_4b_Sink4",
+      "compression_x": 4.0,
+      "bits_per_elem": 4.0,
+      "wikitext2_ppl": 12.0612,
+      "delta_ppl_vs_fp16": 4.2839,
+      "mean_token_kl_nats": 0.46164,
+      "niah_4k_pct": 25.0,
+      "niah_8k_pct": 0.0,
+      "niah_16k_pct": 25.0,
+      "niah_overall_pct": 16.7
+    },
+    {
+      "scheme": "FWHT_Group32_4b_Sink4",
+      "compression_x": 3.6,
+      "bits_per_elem": 4.5,
+      "wikitext2_ppl": 8.0832,
+      "delta_ppl_vs_fp16": 0.3059,
+      "mean_token_kl_nats": 0.04518,
+      "niah_4k_pct": 50.0,
+      "niah_8k_pct": 75.0,
+      "niah_16k_pct": 50.0,
+      "niah_overall_pct": 58.3
+    },
+    {
+      "scheme": "KIVI_PerChanK_4b_Sink4",
+      "compression_x": 4.0,
+      "bits_per_elem": 4.0,
+      "wikitext2_ppl": 7.7954,
+      "delta_ppl_vs_fp16": 0.0181,
+      "mean_token_kl_nats": 0.00189,
+      "niah_4k_pct": 100.0,
+      "niah_8k_pct": 100.0,
+      "niah_16k_pct": 100.0,
+      "niah_overall_pct": 100.0
+    },
+    {
+      "scheme": "KIVI_K_FWHT_V_4b_Sink4",
+      "compression_x": 4.0,
+      "bits_per_elem": 4.0,
+      "wikitext2_ppl": 7.7905,
+      "delta_ppl_vs_fp16": 0.0131,
+      "mean_token_kl_nats": 0.00157,
+      "niah_4k_pct": 100.0,
+      "niah_8k_pct": 100.0,
+      "niah_16k_pct": 100.0,
+      "niah_overall_pct": 100.0
+    },
+    {
+      "scheme": "Bellows_SVD_6x_Sink4",
+      "compression_x": 6.0,
+      "bits_per_elem": 2.67,
+      "wikitext2_ppl": 7.8915,
+      "delta_ppl_vs_fp16": 0.1141,
+      "mean_token_kl_nats": 0.01803,
+      "niah_4k_pct": 100.0,
+      "niah_8k_pct": 100.0,
+      "niah_16k_pct": 50.0,
+      "niah_overall_pct": 83.3
+    },
+    {
+      "scheme": "Bellows2x_KIVI_8x_Sink4",
+      "compression_x": 8.0,
+      "bits_per_elem": 2.0,
+      "wikitext2_ppl": 7.7835,
+      "delta_ppl_vs_fp16": 0.0062,
+      "mean_token_kl_nats": 0.00191,
+      "niah_4k_pct": 100.0,
+      "niah_8k_pct": 100.0,
+      "niah_16k_pct": 100.0,
+      "niah_overall_pct": 100.0
+    },
+    {
+      "scheme": "Bellows3x_KIVI_12x_Sink4",
+      "compression_x": 12.0,
+      "bits_per_elem": 1.33,
+      "wikitext2_ppl": 7.7865,
+      "delta_ppl_vs_fp16": 0.0091,
+      "mean_token_kl_nats": 0.00422,
+      "niah_4k_pct": 100.0,
+      "niah_8k_pct": 100.0,
+      "niah_16k_pct": 100.0,
+      "niah_overall_pct": 100.0
+    }
+  ]
+}

@@ -62,8 +62,14 @@ Source: `results/kaggle_real_validation.json` (executed live via `notebooks/pock
 
 ---
 
-## 5. Pending Hardware Milestones (Deferred by User)
+## 5. Newly Completed NVIDIA L4 & C++17 v2 Milestones
 
-1. **Kaggle `FlashLookaheadMoE` Live Race:** Run `notebooks/flash_lookahead_moe_race.ipynb` on Kaggle T4 to archive real `cudaMemcpyAsync` stream overlap numbers into `results/flash_lookahead_race_results.json`.
-2. **Live Samsung Galaxy F23 5G (Snapdragon 750G) Run:** Connect via USB data cable (with Samsung USB Driver) or Windows Mobile Hotspot Wireless Debugging (`adb devices`), run `uv run python agent/android_bridge.py --live`, cross-compile `engine/pocketradix/` for `aarch64-linux-android` NEON, and record real `dumpsys meminfo` RSS & live UI traces.
-3. **Google TPU v5e-1 (`v5litepod-1`) Validation:** Once TRC access is active, run JAX/Pallas `RetroFlashKV` + `Qwen 3.5 35B-A3B` / `Gemma 4 26B-A4B` long-context (128K–1M) benchmarks.
+1. **Live NVIDIA L4 `OLMoE-1B-7B` W4A16 CUDA Streaming Race** (`benchmarks/run_olmoe_w4a16_streaming_race.py` → `results/olmoe_l4_w4a16_streaming_race.json`): Compute-first 3-bank `FlashLookaheadMoE` beats both naive offload and hot-expert pinning across all VRAM caps (`6.09 tok/s` @ `1.57 GB`, `6.35 tok/s` @ `1.90 GB`, `6.43 tok/s` @ `2.23 GB` — `86.4%–91.2%` of `4.28 GB` oracle `7.05 tok/s`, `100%` exact greedy parity).
+2. **Live NVIDIA L4 WikiText-2 + RULER 4K–16K NIAH Lossless 12× KV Compression** (`benchmarks/eval_kv_perchannel_fix_gpu.py` → `results/kv_perchannel_fix_l4.json`): Per-channel 4-bit Keys (64-token blocks) + FWHT 4-bit Values + 4 FP16 sinks + 4-layer Bellows SVD achieves `8×` PPL `7.784` (`+0.006`) and `12×` PPL `7.786` (`+0.009` vs. FP16 `7.777`) with `100.0%` (`12/12`) exact 6-digit passkey retrieval through 16K.
+3. **Zero-Dep C++17 v2 Engine Port** (`engine/pocketradix/pocketradix_engine.hpp`, `async_expert_prefetch.hpp`): Added `PerChannelKeyFwhtValueCache` (`7/7` engine tests PASS, `20.0×` lower outlier-Key attention KL, `20/20` greedy parity) and 3-bank ring-buffered async prefetcher (`0.0` bit-exact parity, `91.48%` zero-stall).
+4. **Calibrated `DecisionGate` & Web/Voice Backends** (`skydive/decision_model.py`, `desktop_backend.py`, `eval_gui_benchmarks.py`): `100.0%` benign accuracy (up from `80.6%`), `69.4%` zero-token Tier-1 (`0.530 ms`), `100.0%` injection block across 48-sample suite.
+
+## 6. Remaining Hardware Milestones (Deferred by User)
+
+1. **Live Samsung Galaxy F23 5G (Snapdragon 750G) Run:** Connect via USB data cable (with Samsung USB Driver) or Windows Mobile Hotspot Wireless Debugging (`adb devices`), run `uv run python agent/android_bridge.py --live`, cross-compile `engine/pocketradix/` for `aarch64-linux-android` NEON, and record real `dumpsys meminfo` RSS & live UI traces.
+2. **Google TPU v5e-1 (`v5litepod-1`) Validation:** Once TRC access is active, run JAX/Pallas `RetroFlashKV` + `Qwen 3.5 35B-A3B` / `Gemma 4 26B-A4B` long-context (128K–1M) benchmarks.
