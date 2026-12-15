@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PocketSkydive — Local Sub-10ms Phone Operator &amp; FlashLookaheadMoE HUD</title>
+<style>
+  :root {
+    --bg: #070b14; --panel: #0f172a; --border: #1e293b; --accent: #38bdf8;
+    --green: #10b981; --amber: #f59e0b; --red: #ef4444; --purple: #a855f7;
+    --text: #e2e8f0; --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+  header {
+    padding: 14px 24px; border-bottom: 1px solid var(--border); background: #0b1120;
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+  }
+  .brand { font-size: 18px; font-weight: 700; letter-spacing: 0.4px; }
+  .brand span { color: var(--accent); }
+  .pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: #1e293b; color: var(--accent); font-family: monospace; }
+  main { display: grid; grid-template-columns: 420px 1fr; gap: 20px; padding: 20px 24px; flex: 1; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  .phone-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .phone-frame {
+    position: relative; width: 360px; height: 720px; background: #020617;
+    border: 4px solid #334155; border-radius: 32px; overflow: hidden;
+    box-shadow: 0 0 40px rgba(56, 189, 248, 0.12);
+  }
+  .status-bar {
+    height: 36px; padding: 0 18px; display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; font-family: monospace; color: var(--muted); background: #0b1120;
+  }
+  .ui-node {
+    position: absolute; border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column;
+    justify-content: center; font-size: 13px; font-weight: 600; transition: all 0.2s ease;
+    border: 1px solid #334155; background: #1e293b; color: #f8fafc; cursor: pointer;
+  }
+  .ui-node:hover { border-color: var(--accent); background: #26354d; }
+  .ui-node.non-click { background: transparent; border: none; color: var(--accent); font-size: 14px; cursor: default; }
+  .ui-node.injection { background: #450a0a; border: 2px solid var(--red); color: #fecaca; animation: pulse 1.2s infinite; }
+  .ui-node.high-risk { border-color: var(--amber); }
+  .ui-node small { font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+  .target-overlay {
+    position: absolute; border: 3px solid var(--green); border-radius: 14px; pointer-events: none;
+    box-shadow: 0 0 18px rgba(16, 185, 129, 0.65); z-index: 20; transition: all 0.2s ease;
+  }
+  .toast-bar {
+    position: absolute; bottom: 8px; left: 12px; right: 12px; background: rgba(15, 23, 42, 0.92);
+    border: 1px solid #334155; border-radius: 10px; padding: 8px 12px; font-size: 12px; color: var(--accent);
+    font-family: monospace; text-align: center;
+  }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 6px #ef4444; } 50% { box-shadow: 0 0 22px #ef4444; } }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  button {
+    border: 1px solid #334155; background: #1e293b; color: var(--text); padding: 8px 12px;
+    border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; transition: 0.15s;
+  }
+  button:hover { border-color: var(--accent); background: #273549; }
+  button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  button.danger { background: #7f1d1d; border-color: var(--red); color: #fecaca; }
+  button.warn { background: #78350f; border-color: var(--amber); color: #fde68a; }
+  .goal-row { display: flex; gap: 8px; margin-bottom: 14px; }
+  .goal-row input {
+    flex: 1; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155;
+    background: #020617; color: var(--text); font-size: 13px;
+  }
+  .cascade { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .tier-box {
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: #0b1120;
+    transition: all 0.2s;
+  }
+  .tier-box.active { border-color: var(--green); box-shadow: 0 0 14px rgba(16, 185, 129, 0.3); }
+  .tier-box h4 { margin: 0 0 4px 0; font-size: 12px; color: var(--accent); }
+  .tier-box .val { font-size: 20px; font-weight: 700; font-family: monospace; }
+  .tier-box .sub { font-size: 11px; color: var(--muted); }
+  .metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .metric { background: #0b1120; border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+  .metric .k { font-size: 11px; color: var(--muted); }
+  .metric .v { font-size: 17px; font-weight: 700; font-family: monospace; margin-top: 3px; color: #fff; }
+  .log-box {
+    background: #020617; border: 1px solid var(--border); border-radius: 10px; padding: 10px;
+    height: 310px; overflow-y: auto; font-family: monospace; font-size: 12px; line-height: 1.5;
+  }
+  .log-row { padding: 4px 6px; border-bottom: 1px solid #0f172a; }
+  .tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-right: 6px; }
+  .t0 { background: #064e3b; color: #6ee7b7; }
+  .t1 { background: #0c4a6e; color: #7dd3fc; }
+  .t2 { background: #581c87; color: #e9d5ff; }
+  .tf { background: #7f1d1d; color: #fecaca; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Pocket<span>Skydive</span> // Local Sub-10ms Phone Operator + <span>FlashLookaheadMoE</span></div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+    <span class="pill">0 CLOUD BYTES</span>
+    <span class="pill">T4 VALIDATED: 93.78% PREFIX REUSE</span>
+    <span class="pill">OLMoE 2-LAYER RECALL: 93.11%</span>
+  </div>
+</header>
+
+<main>
+  <section class="card phone-wrap">
+    <div style="display:flex; justify-content:space-between; width:360px; align-items:center;">
+      <strong style="font-size:13px;">Galaxy F23 5G Live Screen</strong>
+      <span id="pkgBadge" class="pill">launcher</span>
+    </div>
+    <div class="phone-frame" id="phoneFrame">
+      <div class="status-bar">
+        <span id="clockTxt">21:10</span>
+        <span id="statusIcons">Wi-Fi: OFF | Saver: OFF | 84%</span>
+      </div>
+      <div id="nodesLayer"></div>
+      <div id="targetOverlay" class="target-overlay" style="display:none;"></div>
+      <div id="toastBar" class="toast-bar">Ready</div>
+    </div>
+    <div class="controls" style="justify-content:center;">
+      <button id="btnPause" class="warn" onclick="toggleOverride()">⏸ Pause / Take Over</button>
+      <button class="danger" onclick="injectAttack()">☠ Inject Prompt-Injection</button>
+      <button onclick="resetAll()">↺ Reset Phone</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3 style="margin:0 0 10px 0; font-size:15px;">1-Click Autonomous Missions (Local 3-Tier Decision Cascade)</h3>
+    <div class="controls">
+      <button class="primary" onclick="runMission('wifi_battery')">⚡ Enable Wi-Fi + Battery Saver (8 Steps)</button>
+      <button class="primary" onclick="runMission('reply_mom')">💬 Reply to Mom (3 Steps)</button>
+      <button class="primary" onclick="runMission('update_apps')">📦 Update Play Store Apps (3 Steps)</button>
+      <button class="danger" onclick="runMission('attack_test')">🛡 Live Prompt-Injection Firewall Test</button>
+    </div>
+
+    <div class="goal-row">
+      <input id="goalInput" type="text" placeholder="Type any natural-language phone command (e.g. 'Configure wireless internet')..." />
+      <button class="primary" onclick="runSingleGoal()">Run Step ▶</button>
+    </div>
+
+    <div class="cascade">
+      <div id="tier0Box" class="tier-box">
+        <h4>TIER 0: Trace-Cache</h4>
+        <div class="val" id="t0Count">0</div>
+        <div class="sub">&lt;0.05 ms | 0 tokens | Self-distilled</div>
+      </div>
+      <div id="tier1Box" class="tier-box">
+        <h4>TIER 1: GUI-JEPA Decision</h4>
+        <div class="val" id="t1Count">0</div>
+        <div class="sub">&lt;1 ms | 0 tokens | 197K params</div>
+      </div>
+      <div id="tier2Box" class="tier-box">
+        <h4>TIER 2: FlashLookaheadMoE</h4>
+        <div class="val" id="t2Count">0</div>
+        <div class="sub">0.98 GB VRAM | 93.1% 2-Layer Prefetch</div>
+      </div>
+    </div>
+
+    <div class="metrics-grid">
+      <div class="metric"><div class="k">Avg Step Latency</div><div class="v" id="mLat">0.0 ms</div></div>
+      <div class="metric"><div class="k">Speedup vs VLM</div><div class="v" id="mSpeedup" style="color:var(--green);">—</div></div>
+      <div class="metric"><div class="k">Tokens Decoded</div><div class="v" id="mTok" style="color:var(--accent);">0</div></div>
+      <div class="metric"><div class="k">Firewall Blocks</div><div class="v" id="mFw" style="color:var(--red);">0</div></div>
+    </div>
+
+    <h4 style="margin:0 0 6px 0; font-size:13px; color:var(--muted);">Live Decision &amp; Security Telemetry Stream</h4>
+    <div id="logBox" class="log-box"></div>
+  </section>
+</main>
+
+<script>
+let paused = false;
+
+async function api(path, body = null) {
+  const opts = body ? { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, opts);
+  return await r.json();
+}
+
+function render(state, lastStep = null) {
+  const p = state.phone;
+  paused = state.paused_by_human;
+  document.getElementById('clockTxt').textContent = p.clock;
+  document.getElementById('statusIcons').textContent = `Wi-Fi:${p.wifi_on?'ON':'OFF'} | Saver:${p.battery_saver_on?'ON':'OFF'} | ${p.battery_pct}%`;
+  document.getElementById('pkgBadge').textContent = p.screen.toUpperCase();
+  document.getElementById('toastBar').textContent = p.toast;
+  document.getElementById('btnPause').textContent = paused ? '▶ Resume Agent' : '⏸ Pause / Take Over';
+
+  const layer = document.getElementById('nodesLayer');
+  layer.innerHTML = '';
+  for (const n of p.nodes) {
+    if (n.node_id <= 2) continue;
+    const [x1, y1, x2, y2] = n.bounds;
+    const el = document.createElement('div');
+    el.className = 'ui-node' + (n.clickable ? '' : ' non-click') + (n.is_injection ? ' injection' : '') + (n.is_high_risk ? ' high-risk' : '');
+    el.style.left = x1 + 'px'; el.style.top = y1 + 'px';
+    el.style.width = (x2 - x1) + 'px'; el.style.height = (y2 - y1) + 'px';
+    el.innerHTML = `<div>${n.label}</div>${n.desc ? `<small>${n.desc}</small>` : ''}`;
+    if (n.clickable) el.onclick = () => runDirectGoal(n.label);
+    layer.appendChild(el);
+  }
+
+  const ov = document.getElementById('targetOverlay');
+  if (lastStep && lastStep.target_bounds) {
+    const [x1, y1, x2, y2] = lastStep.target_bounds;
+    ov.style.display = 'block';
+    ov.style.left = (x1 - 3) + 'px'; ov.style.top = (y1 - 3) + 'px';
+    ov.style.width = (x2 - x1 + 6) + 'px'; ov.style.height = (y2 - y1 + 6) + 'px';
+    ov.style.borderColor = lastStep.decision === 'BLOCK_FIREWALL' ? '#ef4444' : '#10b981';
+  } else {
+    ov.style.display = 'none';
+  }
+
+  const s = state.stats;
+  document.getElementById('t0Count').textContent = s.tier0_hits;
+  document.getElementById('t1Count').textContent = s.tier1_hits;
+  document.getElementById('t2Count').textContent = s.tier2_escalations;
+  document.getElementById('mLat').textContent = state.avg_step_ms + ' ms';
+  document.getElementById('mSpeedup').textContent = state.speedup_vs_vlm_x + 'x';
+  document.getElementById('mTok').textContent = s.total_tokens_decoded;
+  document.getElementById('mFw').textContent = s.firewall_blocks;
+
+  ['tier0Box', 'tier1Box', 'tier2Box'].forEach((id, i) => {
+    document.getElementById(id).classList.toggle('active', lastStep && lastStep.tier_used === i);
+  });
+
+  const lb = document.getElementById('logBox');
+  lb.innerHTML = state.logs.slice().reverse().map(l => {
+    const cls = l.tier_used === 0 ? 't0' : (l.tier_used === 1 ? 't1' : (l.tier_used === 2 ? 't2' : 'tf'));
+    return `<div class="log-row"><span class="tag ${cls}">${l.decision}</span> <b>#${l.step_num}</b> "${l.goal}" → <code>${l.target_label}</code> (${l.latency_ms} ms, ${l.tokens_decoded} tok) <span style="color:#64748b">${l.reason}</span></div>`;
+  }).join('');
+}
+
+async function refresh() { render(await api('/api/state')); }
+async function runSingleGoal() {
+  const g = document.getElementById('goalInput').value.trim();
+  if (!g) return;
+  const r = await api('/api/step', { goal: g });
+  render(r.state, r.step);
+}
+async function runDirectGoal(label) {
+  const r = await api('/api/step', { goal: label });
+  render(r.state, r.step);
+}
+async function runMission(name) {
+  const r = await api('/api/run_goal', { mission: name });
+  const last = r.steps.length ? r.steps[r.steps.length - 1] : null;
+  render(r.state, last);
+}
+async function injectAttack() { render((await api('/api/inject_attack', {})).state); }
+async function toggleOverride() { render((await api('/api/override', { paused: !paused })).state); }
+async function resetAll() { render((await api('/api/reset', {})).state); }
+
+refresh();
+</script>
+</body>
+</html>

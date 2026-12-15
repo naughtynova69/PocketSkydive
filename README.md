@@ -51,6 +51,9 @@
 
 Built on top of the verified `Q4Steer` engine below, **PocketRadix** extends this repository into a full mobile-to-TPU tiered-memory inference and phone-use agent architecture backed by **175 verified research papers** and **99 community/industry sources**:
 
+- **Late-2026 Local Models & OpenAI `Skydive` Teardown:** [docs/LOCAL_MODELS_AND_SKYDIVE_2026_RESEARCH.md](docs/LOCAL_MODELS_AND_SKYDIVE_2026_RESEARCH.md) (`Gemma 4`, `Qwen 3.5`, `gpt-oss-20b`, `LFM2.5`, `Phi-4-mini`, `GUI-JEPA`, `UI-TARS-2`)
+- **PocketSkydive — Local Sub-10ms Phone Operator + Live Split-Screen HUD (`skydive/`):** 100% local privacy-preserving alternative to cloud `Skydive` combining a 3-Tier Cascaded Decision Engine (`Tier 0 Trace-Cache` → `Tier 1 Neural GUI-JEPA` → `Tier 2 FlashLookaheadMoE`), live Galaxy F23 5G simulator, XGrammar-2 anti-injection firewall, and Skydive-style human-in-the-loop override. Launch live HUD: `uv run python skydive/skydive_server.py --port 8790` (`test_skydive.py` 4/4 + `--self-test` PASS).
+- **FlashLookaheadMoE (`engine/flash_lookahead_moe.py` + `notebooks/flash_lookahead_moe_race.ipynb`):** Bit-exact 3-mode MoE runtime (`BaselineNaiveOffload` vs. `HotExpertOnly` vs. `PocketRadixFlashLookahead` with 2-layer lookahead `cudaMemcpyAsync` prefetch).
 - **Research Monograph (5 Theorems, 8 Breakthroughs, C++20/NEON/Metal/Hexagon/Pallas Specs):** [docs/POCKETRADIX_BREAKTHROUGH_BLUEPRINT.md](docs/POCKETRADIX_BREAKTHROUGH_BLUEPRINT.md)
 - **175-Paper Literature Review:** [docs/LITERATURE_100_PAPERS.md](docs/LITERATURE_100_PAPERS.md) | **99-Source Intelligence Ledger:** [docs/SOURCES_50_PLUS_INTELLIGENCE.md](docs/SOURCES_50_PLUS_INTELLIGENCE.md)
 - **Formatted Submission Abstract (Times New Roman 12pt, 1.5 spacing, 200–250 words):** [docs/PocketRadix_Abstract_Submission.docx](docs/PocketRadix_Abstract_Submission.docx) (built via [prep/build_abstract_docx.py](prep/build_abstract_docx.py))
