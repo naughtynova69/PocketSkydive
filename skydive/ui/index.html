@@ -130,6 +130,8 @@
       <button class="primary" onclick="runMission('reply_mom')">💬 Reply to Mom (3 Steps)</button>
       <button class="primary" onclick="runMission('update_apps')">📦 Update Play Store Apps (3 Steps)</button>
       <button class="danger" onclick="runMission('attack_test')">🛡 Live Prompt-Injection Firewall Test</button>
+      <button onclick="runDesktopStep('Account Settings')">🖥 Desktop Web DOM Step</button>
+      <button onclick="runVoiceCommand('Open Settings')">🎙 Voice Command Hook</button>
     </div>
 
     <div class="goal-row">
@@ -151,7 +153,7 @@
       <div id="tier2Box" class="tier-box">
         <h4>TIER 2: FlashLookaheadMoE</h4>
         <div class="val" id="t2Count">0</div>
-        <div class="sub">0.98 GB VRAM | 93.1% 2-Layer Prefetch</div>
+        <div class="sub">1.57 GB W4A16 | 3-Bank Lookahead</div>
       </div>
     </div>
 
@@ -160,6 +162,8 @@
       <div class="metric"><div class="k">Speedup vs VLM</div><div class="v" id="mSpeedup" style="color:var(--green);">—</div></div>
       <div class="metric"><div class="k">Tokens Decoded</div><div class="v" id="mTok" style="color:var(--accent);">0</div></div>
       <div class="metric"><div class="k">Firewall Blocks</div><div class="v" id="mFw" style="color:var(--red);">0</div></div>
+      <div class="metric"><div class="k">Gate Margin (Δs)</div><div class="v" id="mMargin" style="color:var(--accent);">0.000</div></div>
+      <div class="metric"><div class="k">Gate Entropy (H)</div><div class="v" id="mEntropy" style="color:var(--green);">0.000</div></div>
     </div>
 
     <h4 style="margin:0 0 6px 0; font-size:13px; color:var(--muted);">Live Decision &amp; Security Telemetry Stream</h4>
@@ -218,6 +222,10 @@ function render(state, lastStep = null) {
   document.getElementById('mSpeedup').textContent = state.speedup_vs_vlm_x + 'x';
   document.getElementById('mTok').textContent = s.total_tokens_decoded;
   document.getElementById('mFw').textContent = s.firewall_blocks;
+  if (state.decision_gate) {
+    document.getElementById('mMargin').textContent = Number(state.decision_gate.last_margin || 0).toFixed(3);
+    document.getElementById('mEntropy').textContent = Number(state.decision_gate.last_norm_entropy || 0).toFixed(3);
+  }
 
   ['tier0Box', 'tier1Box', 'tier2Box'].forEach((id, i) => {
     document.getElementById(id).classList.toggle('active', lastStep && lastStep.tier_used === i);
@@ -226,7 +234,8 @@ function render(state, lastStep = null) {
   const lb = document.getElementById('logBox');
   lb.innerHTML = state.logs.slice().reverse().map(l => {
     const cls = l.tier_used === 0 ? 't0' : (l.tier_used === 1 ? 't1' : (l.tier_used === 2 ? 't2' : 'tf'));
-    return `<div class="log-row"><span class="tag ${cls}">${l.decision}</span> <b>#${l.step_num}</b> "${l.goal}" → <code>${l.target_label}</code> (${l.latency_ms} ms, ${l.tokens_decoded} tok) <span style="color:#64748b">${l.reason}</span></div>`;
+    const hTxt = (l.norm_entropy !== undefined) ? ` | Δs=${Number(l.margin||0).toFixed(2)}, H=${Number(l.norm_entropy).toFixed(2)}` : '';
+    return `<div class="log-row"><span class="tag ${cls}">${l.decision}</span> <b>#${l.step_num}</b> "${l.goal}" → <code>${l.target_label}</code> (${l.latency_ms} ms, ${l.tokens_decoded} tok${hTxt}) <span style="color:#64748b">${l.reason}</span></div>`;
   }).join('');
 }
 
@@ -239,6 +248,14 @@ async function runSingleGoal() {
 }
 async function runDirectGoal(label) {
   const r = await api('/api/step', { goal: label });
+  render(r.state, r.step);
+}
+async function runDesktopStep(goal) {
+  const r = await api('/api/desktop_step', { goal });
+  render(r.state, r.step);
+}
+async function runVoiceCommand(transcript) {
+  const r = await api('/api/voice_command', { transcript });
   render(r.state, r.step);
 }
 async function runMission(name) {

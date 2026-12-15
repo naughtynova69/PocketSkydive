@@ -21,8 +21,13 @@ from typing import Any, Dict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from decision_model import PocketSkydiveEngine
+from desktop_backend import HeadlessWebDomBackend, LocalVoicePipelineHook, VisualCanvasFallbackHook
 
 ENGINE = PocketSkydiveEngine()
+DESKTOP_BACKEND = HeadlessWebDomBackend(initial_page="dashboard")
+VOICE_HOOK = LocalVoicePipelineHook()
+VISUAL_HOOK = VisualCanvasFallbackHook()
+DESKTOP_ENGINE = PocketSkydiveEngine(backend=DESKTOP_BACKEND, visual_fallback=VISUAL_HOOK)
 UI_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "index.html")
 
 
@@ -58,7 +63,23 @@ class SkydiveHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"status": "ok", "service": "PocketSkydive", "version": "0.3.0"})
             return
         if self.path == "/api/state":
-            self._send_json(200, ENGINE.full_state())
+            st = ENGINE.full_state()
+            st["desktop_backend"] = {
+                "name": DESKTOP_BACKEND.backend_name,
+                "page": DESKTOP_BACKEND.page,
+                "history": DESKTOP_BACKEND.history[-8:],
+                "voice_model": VOICE_HOOK.model_name,
+                "visual_fallback_model": VISUAL_HOOK.model_name,
+            }
+            self._send_json(200, st)
+            return
+        if self.path == "/api/backends":
+            self._send_json(200, {
+                "active_desktop_backend": DESKTOP_BACKEND.backend_name,
+                "page": DESKTOP_BACKEND.page,
+                "voice_model": VOICE_HOOK.model_name,
+                "visual_fallback_model": VISUAL_HOOK.model_name,
+            })
             return
         self._send_json(404, {"error": "not_found"})
 
@@ -67,6 +88,26 @@ class SkydiveHandler(BaseHTTPRequestHandler):
         if self.path == "/api/step":
             res = ENGINE.step(str(req.get("goal", "Open Settings")), biometric_approved=bool(req.get("biometric_approved", False)))
             self._send_json(200, {"step": res.__dict__, "state": ENGINE.full_state()})
+            return
+        if self.path == "/api/desktop_step":
+            goal = str(req.get("goal", "Account Settings"))
+            res = DESKTOP_ENGINE.step(goal, biometric_approved=bool(req.get("biometric_approved", False)))
+            self._send_json(200, {
+                "step": res.__dict__,
+                "desktop": {"backend": DESKTOP_BACKEND.backend_name, "page": DESKTOP_BACKEND.page, "history": DESKTOP_BACKEND.history[-8:]},
+                "state": DESKTOP_ENGINE.full_state(),
+            })
+            return
+        if self.path == "/api/voice_command":
+            raw_text = str(req.get("transcript", "Open Settings")).encode("utf-8")
+            goal = VOICE_HOOK.transcribe_pcm16(raw_text)
+            res = ENGINE.step(goal, biometric_approved=bool(req.get("biometric_approved", False)))
+            self._send_json(200, {
+                "transcript": goal,
+                "voice_latency_ms": VOICE_HOOK.last_latency_ms,
+                "step": res.__dict__,
+                "state": ENGINE.full_state(),
+            })
             return
         if self.path == "/api/run_goal":
             steps = ENGINE.run_mission(str(req.get("mission", "wifi_battery")))
@@ -122,8 +163,30 @@ def run_self_test() -> None:
             res_atk = json.loads(r.read().decode("utf-8"))
             assert res_atk["steps"][0]["decision"] == "BLOCK_FIREWALL"
             assert res_atk["state"]["stats"]["firewall_blocks"] >= 1
+            assert "decision_gate" in res_atk["state"]
 
-        print(f"[PASS] PocketSkydive Server Self-Test: HUD OK, 8-step mission (0 tok, {res['state']['avg_step_ms']} ms/step), firewall BLOCKED attack!")
+        req_desk = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/desktop_step",
+            data=json.dumps({"goal": "Account Settings"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_desk, timeout=5) as r:
+            res_desk = json.loads(r.read().decode("utf-8"))
+            assert res_desk["desktop"]["backend"] == "headless_web_dom"
+            assert res_desk["step"]["target_label"] == "Account Settings"
+
+        req_voice = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/voice_command",
+            data=json.dumps({"transcript": "Open Settings"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_voice, timeout=5) as r:
+            res_voice = json.loads(r.read().decode("utf-8"))
+            assert res_voice["transcript"] == "Open Settings"
+
+        print(f"[PASS] PocketSkydive Server Self-Test: HUD OK, 8-step mission (0 tok, {res['state']['avg_step_ms']} ms/step), firewall BLOCKED attack, desktop_backend & voice_command OK!")
     finally:
         srv.shutdown()
         srv.server_close()

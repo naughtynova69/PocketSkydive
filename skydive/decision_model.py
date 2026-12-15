@@ -434,12 +434,22 @@ class PocketSkydiveEngine:
     def full_state(self) -> Dict[str, Any]:
         total_steps = max(1, self.stats["tier0_hits"] + self.stats["tier1_hits"] + self.stats["tier2_escalations"])
         avg_ms = self.stats["total_latency_ms"] / total_steps
+        last = self.logs[-1] if self.logs else {}
         return {
             "phone": self.sim.snapshot(),
             "paused_by_human": self.paused_by_human,
             "trace_cache_size": len(self.trace_cache),
             "avg_step_ms": round(avg_ms, 3),
             "speedup_vs_vlm_x": round(2500.0 / max(avg_ms, 0.1), 1),
+            "decision_gate": {
+                "min_score": self.gate.min_score,
+                "min_margin": self.gate.min_margin,
+                "max_norm_entropy": self.gate.max_norm_entropy,
+                "temperature": self.gate.temperature,
+                "last_margin": last.get("margin", 0.0),
+                "last_norm_entropy": last.get("norm_entropy", 0.0),
+                "last_confidence": last.get("confidence", 0.0),
+            },
             "stats": self.stats,
             "logs": self.logs[-15:],
         }
