@@ -81,3 +81,12 @@ Source: `results/kaggle_real_validation.json` (executed live via `notebooks/pock
 
 1. **Live Samsung Galaxy F23 5G (Snapdragon 750G) Run:** Connect via USB data cable (with Samsung USB Driver) or Windows Mobile Hotspot Wireless Debugging (`adb devices`), run `uv run python agent/android_bridge.py --live`, cross-compile `engine/pocketradix/` for `aarch64-linux-android` NEON, and record real `dumpsys meminfo` RSS & live UI traces.
 2. **Google TPU v5e-1 (`v5litepod-1`) Validation:** Once TRC access is active, run JAX/Pallas `RetroFlashKV` + `Qwen 3.5 35B-A3B` / `Gemma 4 26B-A4B` long-context (128K–1M) benchmarks.
+
+---
+
+## 8. Drop-In `q4steer_ops` & 2026 Quantization-Aware Steering Track
+
+- **Core companion thesis:** *Quantization-Aware Representation Control Across 2026 Hybrid and Dense Local LLMs* (`docs/research-plan-quantization-aware-steering.md`).
+- **`q4steer_ops/fused_steer_rmsnorm.py`:** Drop-in PyTorch + Triton fused single-pass orthonormal steering + RMSNorm + closed-loop projection telemetry supporting standard RMSNorm (`Qwen3.5`, `SmolLM3`, `Phi-4-mini`, `Qwen2.5-Coder`) and `(1 + gamma)` RMSNorm + PLE (`Gemma-4-E4B-it`), with `1.43e-6` FP32 parity and `1.07x–1.25x` CPU speedup.
+- **`prep/drift_atlas_2026.py`:** Single-load multi-scheme quantization drift extractor (`1.65x` faster batched extraction).
+- **`benchmarks/bench_triton_gpu.py`:** GPU Triton benchmark harness ready for live Colab L4 / Kaggle T4 runs.
