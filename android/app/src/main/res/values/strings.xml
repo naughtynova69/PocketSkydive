@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_desc">PocketSkydive 100% local on-device phone operator (zero cloud uploads, guarded by XGrammar-2 anti-injection firewall).</string>
+</resources>

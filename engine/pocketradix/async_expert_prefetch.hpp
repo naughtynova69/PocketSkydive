@@ -58,6 +58,12 @@ struct AsyncPrefetchTelemetry {
     }
 };
 
+#if !defined(__MINGW32__) || defined(_GLIBCXX_HAS_GTHREADS)
+#define POCKETRADIX_HAS_STD_THREAD 1
+#else
+#define POCKETRADIX_HAS_STD_THREAD 0
+#endif
+
 // ---------------------------------------------------------------------------
 // Portable Zero-Dep C++17 Double-Buffered Async Expert Prefetcher
 // ---------------------------------------------------------------------------
@@ -72,10 +78,13 @@ public:
             banks_[b].keys.assign(static_cast<size_t>(max_slots_per_bank_), PrefetchSlotKey{-1, -1});
             banks_[b].ready.store(true, std::memory_order_release);
         }
+#if POCKETRADIX_HAS_STD_THREAD
         worker_ = std::thread([this]() { this->worker_loop(); });
+#endif
     }
 
     ~DoubleBufferedExpertPrefetcher() {
+#if POCKETRADIX_HAS_STD_THREAD
         {
             std::lock_guard<std::mutex> lk(mu_);
             stop_ = true;
@@ -84,6 +93,7 @@ public:
         if (worker_.joinable()) {
             worker_.join();
         }
+#endif
     }
 
     DoubleBufferedExpertPrefetcher(const DoubleBufferedExpertPrefetcher&) = delete;
@@ -93,6 +103,7 @@ public:
     void enqueue_prefetch(int target_layer, const std::vector<std::pair<int, const uint8_t*>>& items) {
         const int bank_idx = target_layer % kNumBanks;
         wait_bank(target_layer);
+#if POCKETRADIX_HAS_STD_THREAD
         {
             std::lock_guard<std::mutex> lk(mu_);
             banks_[bank_idx].ready.store(false, std::memory_order_release);
@@ -104,16 +115,32 @@ public:
             queue_.push_back(std::move(job));
         }
         cv_req_.notify_one();
+#else
+        Bank& bank = banks_[bank_idx];
+        bank.target_layer = target_layer;
+        const int count = std::min(static_cast<int>(items.size()), max_slots_per_bank_);
+        for (int s = 0; s < count; ++s) {
+            bank.keys[static_cast<size_t>(s)] = PrefetchSlotKey{target_layer, items[static_cast<size_t>(s)].first};
+            std::memcpy(bank.storage.data() + static_cast<size_t>(s) * expert_bytes_,
+                        items[static_cast<size_t>(s)].second, expert_bytes_);
+        }
+        bank.active_count = count;
+        bank.ready.store(true, std::memory_order_release);
+#endif
     }
 
     // Synchronize only if an async prefetch targeting `layer` is still in flight.
     void wait_bank(int layer) {
+#if POCKETRADIX_HAS_STD_THREAD
         const int bank_idx = layer % kNumBanks;
         if (banks_[bank_idx].ready.load(std::memory_order_acquire)) {
             return;
         }
         std::unique_lock<std::mutex> lk(mu_);
         cv_done_.wait(lk, [&]() { return banks_[bank_idx].ready.load(std::memory_order_acquire); });
+#else
+        (void)layer;
+#endif
     }
 
     // Lookup prefetched expert pointer in bank[layer % 3]; returns nullptr on miss.
@@ -147,6 +174,7 @@ private:
         std::vector<std::pair<int, const uint8_t*>> items;
     };
 
+#if POCKETRADIX_HAS_STD_THREAD
     void worker_loop() {
         while (true) {
             Job job;
@@ -174,16 +202,19 @@ private:
             cv_done_.notify_all();
         }
     }
+#endif
 
     size_t expert_bytes_;
     int max_slots_per_bank_;
     Bank banks_[kNumBanks];
+#if POCKETRADIX_HAS_STD_THREAD
     std::mutex mu_;
     std::condition_variable cv_req_;
     std::condition_variable cv_done_;
     std::deque<Job> queue_;
     bool stop_ = false;
     std::thread worker_;
+#endif
 };
 
 #ifdef __CUDACC__

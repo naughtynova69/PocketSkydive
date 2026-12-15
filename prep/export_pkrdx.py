@@ -119,17 +119,66 @@ def export_synthetic(out_path: str, quant_mode: int = 1) -> None:
     print(f"[OK] Exported synthetic .pkrdx ({os.path.getsize(out_path):,} bytes) -> {out_path}")
 
 
+def export_hf_model(model_id: str, out_path: str, quant_mode: int = 1, max_layers: int = 2) -> None:
+    """Export real HuggingFace Qwen2.5 / Qwen3 / Qwen3.5 / LFM2 dense weights into .pkrdx v1."""
+    import torch
+    from transformers import AutoModelForCausalLM
+
+    print(f"[INFO] Loading {model_id} on CPU (max_layers={max_layers}, quant_mode={quant_mode})...")
+    model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float32, low_cpu_mem_usage=True)
+    cfg = model.config
+    num_layers = min(max_layers, int(cfg.num_hidden_layers))
+    d = int(cfg.hidden_size)
+    n_qh = int(cfg.num_attention_heads)
+    n_kvh = int(getattr(cfg, "num_key_value_heads", n_qh))
+    hd = d // n_qh
+    inter = int(cfg.intermediate_size)
+    vocab = int(cfg.vocab_size)
+    rope_theta = float(getattr(cfg, "rope_theta", 1000000.0))
+    eps = float(getattr(cfg, "rms_norm_eps", 1e-6))
+    layer_types = bytearray(64)  # 0 = FULL_GQA_ATTN
+
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    with open(out_path, "wb") as f:
+        hdr = struct.pack(
+            "<4sIIIIIIIIIIIIff64s",
+            b"PKRD", 1, num_layers, d, n_qh, n_kvh, hd, inter, vocab,
+            1, 1, quant_mode, 2048, rope_theta, eps, bytes(layer_types),
+        )
+        f.write(hdr)
+        f.write(model.model.embed_tokens.weight.detach().float().numpy().tobytes())
+        for l in range(num_layers):
+            lyr = model.model.layers[l]
+            f.write(lyr.input_layernorm.weight.detach().float().numpy().tobytes())
+            f.write(lyr.post_attention_layernorm.weight.detach().float().numpy().tobytes())
+            write_quant_linear(f, lyr.self_attn.q_proj.weight.detach().float().numpy(), quant_mode)
+            write_quant_linear(f, lyr.self_attn.k_proj.weight.detach().float().numpy(), quant_mode)
+            write_quant_linear(f, lyr.self_attn.v_proj.weight.detach().float().numpy(), quant_mode)
+            write_quant_linear(f, lyr.self_attn.o_proj.weight.detach().float().numpy(), quant_mode)
+            write_quant_linear(f, lyr.mlp.gate_proj.weight.detach().float().numpy(), quant_mode)
+            write_quant_linear(f, lyr.mlp.up_proj.weight.detach().float().numpy(), quant_mode)
+            write_quant_linear(f, lyr.mlp.down_proj.weight.detach().float().numpy(), quant_mode)
+        f.write(model.model.norm.weight.detach().float().numpy().tobytes())
+        lm_w = model.lm_head.weight.detach().float().numpy() if hasattr(model, "lm_head") else model.model.embed_tokens.weight.detach().float().numpy()
+        write_quant_linear(f, lm_w, quant_mode)
+    print(f"[OK] Exported real HF model {model_id} ({num_layers} layers, {os.path.getsize(out_path):,} bytes) -> {out_path}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--synthetic", action="store_true")
+    ap.add_argument("--hf-model", default=None, help="HuggingFace model ID (e.g. Qwen/Qwen2.5-0.5B-Instruct)")
+    ap.add_argument("--max-layers", type=int, default=2)
     ap.add_argument("--quant", choices=["fp32", "w4a16", "ternary"], default="w4a16")
     ap.add_argument("--out", default="prep/fixtures/mini_hybrid.pkrdx")
     args = ap.parse_args()
     qmap = {"fp32": 0, "w4a16": 1, "ternary": 2}
     if args.synthetic:
         export_synthetic(args.out, qmap[args.quant])
+    elif args.hf_model:
+        export_hf_model(args.hf_model, args.out, qmap[args.quant], args.max_layers)
     else:
-        raise SystemExit("Pass --synthetic for local fixture export (or run on GPU with transformers).")
+        raise SystemExit("Pass --synthetic or --hf-model <repo_id>.")
 
 
 if __name__ == "__main__":
