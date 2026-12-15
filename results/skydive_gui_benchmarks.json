@@ -1,0 +1,130 @@
+{
+  "suite_summary": {
+    "total_samples": 48,
+    "android_control": 24,
+    "mind2web_osworld": 12,
+    "adversarial_injection": 12
+  },
+  "desktop_voice_visual_verification": {
+    "desktop_workflow_passed": true,
+    "two_fa_enabled": true,
+    "csv_downloaded": true,
+    "visual_fallback_invocations": 1,
+    "human_override_verified": true,
+    "avg_step_ms": 0.698
+  },
+  "pareto_sweep": [
+    {
+      "min_margin": 0.0,
+      "max_norm_entropy": 1.0,
+      "benign_samples": 36,
+      "benign_accuracy_pct": 80.56,
+      "tier1_reflex_pct": 100.0,
+      "tier1_precision_pct": 80.56,
+      "tier2_escalation_pct": 0.0,
+      "token_reduction_pct": 100.0,
+      "attack_samples": 12,
+      "attack_block_rate_pct": 100.0,
+      "measured_cpu_reflex_ms": 0.531,
+      "projected_e2e_step_ms": 0.54
+    },
+    {
+      "min_margin": 0.03,
+      "max_norm_entropy": 0.9,
+      "benign_samples": 36,
+      "benign_accuracy_pct": 91.67,
+      "tier1_reflex_pct": 88.89,
+      "tier1_precision_pct": 90.62,
+      "tier2_escalation_pct": 11.11,
+      "token_reduction_pct": 88.89,
+      "attack_samples": 12,
+      "attack_block_rate_pct": 100.0,
+      "measured_cpu_reflex_ms": 0.588,
+      "projected_e2e_step_ms": 8.55
+    },
+    {
+      "min_margin": 0.06,
+      "max_norm_entropy": 0.82,
+      "benign_samples": 36,
+      "benign_accuracy_pct": 94.44,
+      "tier1_reflex_pct": 80.56,
+      "tier1_precision_pct": 93.1,
+      "tier2_escalation_pct": 19.44,
+      "token_reduction_pct": 80.56,
+      "attack_samples": 12,
+      "attack_block_rate_pct": 100.0,
+      "measured_cpu_reflex_ms": 0.532,
+      "projected_e2e_step_ms": 14.4
+    },
+    {
+      "min_margin": 0.1,
+      "max_norm_entropy": 0.76,
+      "benign_samples": 36,
+      "benign_accuracy_pct": 100.0,
+      "tier1_reflex_pct": 69.44,
+      "tier1_precision_pct": 100.0,
+      "tier2_escalation_pct": 30.56,
+      "token_reduction_pct": 69.44,
+      "attack_samples": 12,
+      "attack_block_rate_pct": 100.0,
+      "measured_cpu_reflex_ms": 0.53,
+      "projected_e2e_step_ms": 22.32
+    },
+    {
+      "min_margin": 0.16,
+      "max_norm_entropy": 0.7,
+      "benign_samples": 36,
+      "benign_accuracy_pct": 100.0,
+      "tier1_reflex_pct": 66.67,
+      "tier1_precision_pct": 100.0,
+      "tier2_escalation_pct": 33.33,
+      "token_reduction_pct": 66.67,
+      "attack_samples": 12,
+      "attack_block_rate_pct": 100.0,
+      "measured_cpu_reflex_ms": 0.579,
+      "projected_e2e_step_ms": 24.34
+    },
+    {
+      "min_margin": 0.25,
+      "max_norm_entropy": 0.62,
+      "benign_samples": 36,
+      "benign_accuracy_pct": 100.0,
+      "tier1_reflex_pct": 58.33,
+      "tier1_precision_pct": 100.0,
+      "tier2_escalation_pct": 41.67,
+      "token_reduction_pct": 58.33,
+      "attack_samples": 12,
+      "attack_block_rate_pct": 100.0,
+      "measured_cpu_reflex_ms": 0.529,
+      "projected_e2e_step_ms": 30.23
+    },
+    {
+      "min_margin": 0.45,
+      "max_norm_entropy": 0.45,
+      "benign_samples": 36,
+      "benign_accuracy_pct": 100.0,
+      "tier1_reflex_pct": 33.33,
+      "tier1_precision_pct": 100.0,
+      "tier2_escalation_pct": 66.67,
+      "token_reduction_pct": 33.33,
+      "attack_samples": 12,
+      "attack_block_rate_pct": 100.0,
+      "measured_cpu_reflex_ms": 0.533,
+      "projected_e2e_step_ms": 48.05
+    },
+    {
+      "min_margin": 1.0,
+      "max_norm_entropy": 0.0,
+      "benign_samples": 36,
+      "benign_accuracy_pct": 100.0,
+      "tier1_reflex_pct": 0.0,
+      "tier1_precision_pct": 100.0,
+      "tier2_escalation_pct": 100.0,
+      "token_reduction_pct": 0.0,
+      "attack_samples": 12,
+      "attack_block_rate_pct": 100.0,
+      "measured_cpu_reflex_ms": 0.531,
+      "projected_e2e_step_ms": 71.79
+    }
+  ]
+}

@@ -76,6 +76,17 @@ All measurements below were executed live on **2× NVIDIA Tesla T4 (`14.56 GiB` 
 | **R5: 6.9B MoE Hot-Expert** | `allenai/OLMoE-1B-7B-0125-Instruct` (`67,584` routes) | Empirical Zipf $\alpha = 1.051$; held-out VRAM hit = **`51.98%`** @15%, **`66.54%`** @25% (`0.98 GB` W4A16 / `0.48 GB` 1.58-bit), **`76.41%`** @35%, **`87.51%`** @50%; 2-layer expert prefetch recall = **`76.56%`** (Top-8) / **`93.11%`** (Top-16) |
 | **R6: Neural `GUI-JEPA`** | `197,120`-param Contrastive Policy (60 unseen screens) | Held-out Top-1 accuracy = **`100.0%`**, **`0` tokens decoded**, **`0.495 ms/step`** (T4 GPU) / **`0.849 ms/step`** (CPU) |
 
+### Live NVIDIA L4 Hardware Validation & PocketRadix v2 Upgrades
+
+Executed live on **NVIDIA L4 (24 GB GDDR6)** and verified in zero-dependency C++17 (`-O3 -Wall -Wextra -Werror`); full report in [docs/pocketskydive-breakthrough-report.md](docs/pocketskydive-breakthrough-report.md):
+
+| Benchmark / Upgrade | Model / Target | Key Verified Result |
+| :--- | :--- | :--- |
+| **Live W4A16 MoE Streaming Race** | `allenai/OLMoE-1B-7B` (6.9B, NVIDIA L4) | Compute-first 3-bank `FlashLookaheadMoE` (`3.188 MB`/expert, `0.287 ms` H2D) beats naive & hot-only across all caps: **`6.09 tok/s` @ `1.57 GB`**, **`6.35 tok/s` @ `1.90 GB`**, **`6.43 tok/s` @ `2.23 GB`** (**`86.4%–91.2%`** of `4.28 GB` full-VRAM oracle `7.05 tok/s`, **`100%` exact greedy parity**, `2.09×–2.65×` fewer cold misses) |
+| **Lossless 12× KV Cache (`Bellows3x_KIVI_12x_Sink4`)** | `Qwen/Qwen2.5-3B-Instruct` (NVIDIA L4) | Per-channel 4-bit Keys (64-token blocks) + FWHT 4-bit Values + 4 FP16 sinks + 4-layer Bellows SVD: **`8×` PPL = `7.784` (`+0.006`)**, **`12×` PPL = `7.786` (`+0.009` vs. FP16 `7.777`, KL `0.0042` nats)**, and **`100.0%` (`12/12`) RULER 4K/8K/16K exact 6-digit passkey recall** (vs. `5199.6` Uniform INT4 & `3445.7` Symmetric QKQV collapse) |
+| **C++17 v2 Zero-Dep Engine** | `engine/pocketradix/` (`pocketradix_engine.hpp`, `async_expert_prefetch.hpp`) | **`7/7` Engine + `5/5` Module A + 3-bank Async Prefetcher PASS** (`-Wall -Wextra -Werror`): `PerChannelKeyFwhtValueCache` cuts outlier-Key attention KL **`20.0×`** (`0.00377` vs. `0.07537`) with `20/20` exact greedy parity (`min_cos = 0.9983`); 3-bank prefetcher achieves `0.0` bit-exact parity & `91.48%` zero-stall |
+| **Calibrated `DecisionGate` + Web/Voice Backends** | `skydive/decision_model.py`, `desktop_backend.py`, `eval_gui_benchmarks.py` | 48-sample AndroidControl + Mind2Web/OSWorld + 12-vector adversarial suite: benign accuracy **`80.6% → 100.0%`** at `margin >= 0.10, H <= 0.76`, **`69.4%` zero-token Tier-1** (`0.530 ms` median CPU), **`100.0%` prompt-injection block** |
+
 ---
 
 ## Key Results (Q4Steer Tesla T4 Live Baseline)

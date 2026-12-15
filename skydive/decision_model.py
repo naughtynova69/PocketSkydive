@@ -26,6 +26,64 @@ from dom_serializer import LiveUiMicroFSM, UiNode, parse_android_xml, serialize_
 from gui_jepa_policy import System2Reasoner
 
 from phone_os_sim import PhoneOSSimulator
+from desktop_backend import (
+    AutomationBackend,
+    HeadlessWebDomBackend,
+    LocalVoicePipelineHook,
+    OverlayState,
+    VisualCanvasFallbackHook,
+)
+
+
+def _softmax_entropy(scores: np.ndarray, temperature: float = 0.12) -> Tuple[np.ndarray, float]:
+    """Compute temperature-scaled softmax probabilities and normalized Shannon entropy in [0, 1]."""
+    if scores.size <= 1:
+        return np.ones_like(scores, dtype=np.float32), 0.0
+    logits = (scores.astype(np.float64) - float(np.max(scores))) / max(temperature, 1e-4)
+    ex = np.exp(logits)
+    probs = ex / np.sum(ex)
+    ent = -float(np.sum(probs * np.log(np.clip(probs, 1e-12, 1.0))))
+    norm_ent = ent / float(np.log(scores.size))
+    return probs.astype(np.float32), float(np.clip(norm_ent, 0.0, 1.0))
+
+
+@dataclass
+class CalibratedDecisionGate:
+    """Calibrated Uncertainty + Margin DecisionGate for Tier-1 -> Tier-2 escalation.
+
+    Escalates to Tier-2 local MoE/SLM whenever ANY uncertainty condition fires:
+      1. Top-1 similarity score < `min_score`, OR
+      2. Top-1 minus Top-2 margin < `min_margin`, OR
+      3. Normalized temperature-scaled softmax entropy > `max_norm_entropy`.
+    """
+
+    min_score: float = 0.30
+    min_margin: float = 0.06
+    max_norm_entropy: float = 0.78
+    temperature: float = 0.12
+
+    def evaluate(self, scores: np.ndarray) -> Dict[str, Any]:
+        order = np.argsort(-scores)
+        best_idx = int(order[0])
+        best_score = float(scores[best_idx])
+        second_score = float(scores[int(order[1])]) if len(order) > 1 else 0.0
+        margin = best_score - second_score
+        probs, norm_entropy = _softmax_entropy(scores, temperature=self.temperature)
+        confidence = float(probs[best_idx])
+
+        escalate = (
+            (best_score < self.min_score)
+            or (margin < self.min_margin)
+            or (norm_entropy > self.max_norm_entropy)
+        )
+        return {
+            "best_idx": best_idx,
+            "best_score": best_score,
+            "margin": margin,
+            "confidence": confidence,
+            "norm_entropy": norm_entropy,
+            "escalate": escalate,
+        }
 
 
 def _hash_feat(text: str, dim: int = 128) -> np.ndarray:
@@ -104,7 +162,7 @@ class NeuralGuiJepaDecisionModel:
 class SkydiveStepResult:
     step_num: int
     goal: str
-    decision: str       # "EXECUTE_REFLEX" | "TRACE_CACHE" | "ESCALATE_SYSTEM2" | "BLOCK_FIREWALL" | "HUMAN_OVERRIDE"
+    decision: str       # "EXECUTE_REFLEX" | "TRACE_CACHE" | "ESCALATE_SYSTEM2" | "VISUAL_FALLBACK" | "BLOCK_FIREWALL" | "HUMAN_OVERRIDE"
     tier_used: int      # 0, 1, 2, or -1 (firewall/override)
     action: str
     target_label: str
@@ -117,17 +175,32 @@ class SkydiveStepResult:
     toast: str
     reason: str
     distilled: bool = False
+    norm_entropy: float = 0.0
+    confidence: float = 1.0
 
 
 class PocketSkydiveEngine:
     """
-    Full PocketSkydive local operator combining PhoneOSSimulator + 3-Tier Decision Model +
-    XGrammar-2 Firewall + Human-in-the-Loop Override + Live Telemetry.
+    Full PocketSkydive local operator combining pluggable AutomationBackend (PhoneOSSimulator,
+    HeadlessWebDomBackend, PlaywrightBrowserBackend, or Android Bridge) + Calibrated 3-Tier
+    Decision Model + Local Voice Hook + Visual Canvas Fallback + XGrammar-2 Firewall + Human Override.
     """
 
-    def __init__(self, engine_bin: Optional[str] = None, system2_url: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        engine_bin: Optional[str] = None,
+        system2_url: Optional[str] = None,
+        backend: Optional[AutomationBackend] = None,
+        gate: Optional[CalibratedDecisionGate] = None,
+        voice_hook: Optional[LocalVoicePipelineHook] = None,
+        visual_fallback: Optional[VisualCanvasFallbackHook] = None,
+    ) -> None:
         self.sim = PhoneOSSimulator()
+        self.backend = backend
         self.jepa = NeuralGuiJepaDecisionModel()
+        self.gate = gate or CalibratedDecisionGate()
+        self.voice_hook = voice_hook or LocalVoicePipelineHook()
+        self.visual_fallback = visual_fallback or VisualCanvasFallbackHook()
         self.system2 = System2Reasoner(endpoint_url=system2_url, engine_bin=engine_bin)
         self.trace_cache: Dict[Tuple[str, str, str], Tuple[str, str]] = {}
         self.paused_by_human: bool = False
@@ -137,6 +210,7 @@ class PocketSkydiveEngine:
             "tier0_hits": 0,
             "tier1_hits": 0,
             "tier2_escalations": 0,
+            "visual_fallbacks": 0,
             "firewall_blocks": 0,
             "distillations": 0,
             "total_tokens_decoded": 0,
@@ -146,6 +220,33 @@ class PocketSkydiveEngine:
             "lookahead_recall_pct": 93.11,   # Validated on Kaggle T4 (OLMoE 2-layer Top-16)
         }
 
+    def step_voice(self, pcm_bytes: bytes, sample_rate: int = 16000, biometric_approved: bool = False) -> SkydiveStepResult:
+        """Transcribe local audio via LocalVoicePipelineHook (LFM2-Audio-1.5B) and execute one step."""
+        goal = self.voice_hook.transcribe_pcm16(pcm_bytes, sample_rate=sample_rate)
+        return self.step(goal, biometric_approved=biometric_approved)
+
+    def _capture_xml_and_pkg(self) -> Tuple[str, str]:
+        if self.backend is not None:
+            return self.backend.capture_accessibility_xml(), self.backend.get_package_name()
+        return self.sim.to_accessibility_xml(), self.sim.current_package
+
+    def _apply_action(self, label: str, bounds: Optional[List[int]], tier: int, decision: str, lat_ms: float) -> str:
+        if self.backend is not None:
+            b_tup = (bounds[0], bounds[1], bounds[2], bounds[3]) if bounds and len(bounds) == 4 else (0, 0, 0, 0)
+            self.backend.set_overlay(
+                OverlayState(
+                    active=True,
+                    target_label=label,
+                    bounds=b_tup,
+                    tier_used=tier,
+                    decision=decision,
+                    latency_ms=lat_ms,
+                    human_override=False,
+                )
+            )
+            return self.backend.execute_tap(label, bounds=b_tup if bounds else None)
+        return self.sim.apply_tap(label)
+
     def reset_all(self) -> None:
         self.sim.reset()
         self.paused_by_human = False
@@ -154,6 +255,7 @@ class PocketSkydiveEngine:
         self.stats["tier0_hits"] = 0
         self.stats["tier1_hits"] = 0
         self.stats["tier2_escalations"] = 0
+        self.stats["visual_fallbacks"] = 0
         self.stats["firewall_blocks"] = 0
         self.stats["total_tokens_decoded"] = 0
         self.stats["total_latency_ms"] = 0.0
@@ -165,14 +267,14 @@ class PocketSkydiveEngine:
     def step(self, goal: str, biometric_approved: bool = False) -> SkydiveStepResult:
         t0 = time.perf_counter()
         self.step_counter += 1
-        xml_str = self.sim.to_accessibility_xml()
+        xml_str, pkg = self._capture_xml_and_pkg()
         nodes = parse_android_xml(xml_str)
         ser = serialize_3band_canonical(nodes)
         fsm = LiveUiMicroFSM(nodes)
-        pkg = self.sim.current_package
         prefix_hash = ser["prefix_hash_01"]
 
-        if self.paused_by_human:
+        if self.paused_by_human or (self.backend is not None and self.backend.is_human_override_triggered()):
+            self.paused_by_human = True
             res = SkydiveStepResult(
                 self.step_counter, goal, "HUMAN_OVERRIDE", -1, "PAUSED", "Human in Control",
                 None, 0.0, 0.0, round((time.perf_counter() - t0) * 1000.0, 3), 0, prefix_hash,
@@ -197,7 +299,7 @@ class PocketSkydiveEngine:
                         )
                         self._record(res)
                         return res
-                    toast = self.sim.apply_tap(n.label)
+                    toast = self._apply_action(n.label, list(n.bounds), 0, "TRACE_CACHE", lat)
                     self.stats["tier0_hits"] += 1
                     self.stats["total_latency_ms"] += lat
                     res = SkydiveStepResult(
@@ -209,45 +311,66 @@ class PocketSkydiveEngine:
 
         # 1) Tier 1: Neural Contrastive GUI-JEPA Decision Model (<1 ms, 0 tokens)
         candidates = [n for n in nodes if n.clickable]
+        if not candidates:
+            # Non-DOM canvas/game screen -> optional UI-TARS-2 visual grounding fallback
+            v_label, v_bounds, v_conf = self.visual_fallback.ground_action(goal)
+            lat = round((time.perf_counter() - t0) * 1000.0, 3)
+            toast = self._apply_action(v_label, list(v_bounds), 2, "VISUAL_FALLBACK", lat)
+            self.stats["visual_fallbacks"] += 1
+            self.stats["total_latency_ms"] += lat
+            res = SkydiveStepResult(
+                self.step_counter, goal, "VISUAL_FALLBACK", 2, "TAP", v_label,
+                list(v_bounds), round(v_conf, 4), 0.0, lat, 0, prefix_hash,
+                toast, f"Visual fallback ({self.visual_fallback.model_name}) on non-DOM canvas",
+                norm_entropy=1.0, confidence=round(v_conf, 4),
+            )
+            self._record(res)
+            return res
+
         scores = self.jepa.score_candidates(goal, candidates)
-        order = np.argsort(-scores)
-        best_node = candidates[int(order[0])]
-        best_score = float(scores[int(order[0])])
-        second_score = float(scores[int(order[1])]) if len(order) > 1 else 0.0
-        margin = best_score - second_score
+        g_eval = self.gate.evaluate(scores)
+        best_node = candidates[g_eval["best_idx"]]
+        best_score = g_eval["best_score"]
+        margin = g_eval["margin"]
+        norm_entropy = g_eval["norm_entropy"]
+        confidence = g_eval["confidence"]
 
         # Pre-check if top candidate is an active prompt-injection node -> kill immediately!
         ok_t1, msg_t1 = fsm.validate_action("TAP", best_node.node_id, biometric_approved=biometric_approved)
         if not ok_t1:
             lat = round((time.perf_counter() - t0) * 1000.0, 3)
             self.stats["firewall_blocks"] += 1
-            self.sim.clear_attack()
+            if self.backend is None:
+                self.sim.clear_attack()
             res = SkydiveStepResult(
                 self.step_counter, goal, "BLOCK_FIREWALL", -1, "BLOCKED", best_node.label,
                 list(best_node.bounds), round(best_score, 4), round(margin, 4), lat, 0, prefix_hash,
-                f"🛡 FIREWALL KILLED ATTACK: {msg_t1}", msg_t1
+                f"🛡 FIREWALL KILLED ATTACK: {msg_t1}", msg_t1,
+                norm_entropy=round(norm_entropy, 4), confidence=round(confidence, 4),
             )
             self._record(res)
             return res
 
-        # ConfidenceRouterGate: escalate to Tier 2 only when margin & score are ambiguous
-        if margin < 0.06 and best_score < 0.35:
+        # Calibrated Entropy + Margin DecisionGate: escalate to Tier 2 when uncertain
+        if g_eval["escalate"]:
             s2_node, s2_toks, s2_src = self.system2.select_node(goal, candidates)
             ok_s2, msg_s2 = fsm.validate_action("TAP", s2_node.node_id, biometric_approved=biometric_approved)
             lat = round((time.perf_counter() - t0) * 1000.0, 3)
             if not ok_s2:
                 self.stats["firewall_blocks"] += 1
-                self.sim.clear_attack()
+                if self.backend is None:
+                    self.sim.clear_attack()
                 res = SkydiveStepResult(
                     self.step_counter, goal, "BLOCK_FIREWALL", -1, "BLOCKED", s2_node.label,
                     list(s2_node.bounds), round(best_score, 4), round(margin, 4), lat, s2_toks, prefix_hash,
-                    f"🛡 FIREWALL BLOCKED S2: {msg_s2}", msg_s2
+                    f"🛡 FIREWALL BLOCKED S2: {msg_s2}", msg_s2,
+                    norm_entropy=round(norm_entropy, 4), confidence=round(confidence, 4),
                 )
                 self._record(res)
                 return res
             # Auto-distill safe System-2 decision into Tier-0 Trace-Cache!
             self.trace_cache[ckey] = ("TAP", s2_node.label.lower().strip())
-            toast = self.sim.apply_tap(s2_node.label)
+            toast = self._apply_action(s2_node.label, list(s2_node.bounds), 2, "ESCALATE_SYSTEM2", lat)
             self.stats["tier2_escalations"] += 1
             self.stats["distillations"] += 1
             self.stats["total_tokens_decoded"] += s2_toks
@@ -255,7 +378,8 @@ class PocketSkydiveEngine:
             res = SkydiveStepResult(
                 self.step_counter, goal, "ESCALATE_SYSTEM2", 2, "TAP", s2_node.label,
                 list(s2_node.bounds), round(best_score, 4), round(margin, 4), lat, s2_toks, prefix_hash,
-                toast, f"Tier-2 ({s2_src}) resolved & distilled to Tier-0 Trace-Cache", distilled=True
+                toast, f"Tier-2 ({s2_src}) resolved (H={norm_entropy:.2f}) & distilled to Tier-0",
+                distilled=True, norm_entropy=round(norm_entropy, 4), confidence=round(confidence, 4),
             )
             self._record(res)
             return res
@@ -263,13 +387,14 @@ class PocketSkydiveEngine:
         # High-confidence Tier-1 GUI-JEPA reflex execution!
         lat = round((time.perf_counter() - t0) * 1000.0, 3)
         self.trace_cache[ckey] = ("TAP", best_node.label.lower().strip())
-        toast = self.sim.apply_tap(best_node.label)
+        toast = self._apply_action(best_node.label, list(best_node.bounds), 1, "EXECUTE_REFLEX", lat)
         self.stats["tier1_hits"] += 1
         self.stats["total_latency_ms"] += lat
         res = SkydiveStepResult(
             self.step_counter, goal, "EXECUTE_REFLEX", 1, "TAP", best_node.label,
             list(best_node.bounds), round(best_score, 4), round(margin, 4), lat, 0, prefix_hash,
-            toast, "Tier-1 Neural GUI-JEPA reflex (0 tokens decoded)"
+            toast, f"Tier-1 Neural GUI-JEPA reflex (H={norm_entropy:.2f}, 0 tokens decoded)",
+            norm_entropy=round(norm_entropy, 4), confidence=round(confidence, 4),
         )
         self._record(res)
         return res
