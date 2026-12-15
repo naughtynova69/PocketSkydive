@@ -44,9 +44,10 @@ def clean_tokens(text: str) -> str:
         (r"\$\\downarrow\$", "↓"),
         (r"\$\\Delta\$", "Δ"),
         (r"\$\\alpha = 1\.051\$", "α = 1.051"),
-        (r"\$\\ell - 2\$", "l − 2"),
-        (r"\$\\ell \+ 2\$", "l + 2"),
-        (r"\$\\ell \+ 1\$", "l + 1"),
+        (r"\$\\ell\s*\+\s*2\$", "l + 2"),
+        (r"\$\\ell\s*\+\s*1\$", "l + 1"),
+        (r"\$\\ell\s*-\s*2\$", "l − 2"),
+        (r"\$k\$", "k"),
         (r"\$\\ell \\bmod 2\$", "l mod 2"),
         (r"\$\\ell \\bmod 3\$", "l mod 3"),
         (r"\$\(\\ell \+ 2\) \\bmod 2 = \\ell \\bmod 2\$", "(l + 2) mod 2 = l mod 2"),
@@ -80,6 +81,8 @@ def clean_tokens(text: str) -> str:
     ]
     for pat, rep in replacements:
         text = re.sub(pat, rep, text)
+    # Strip any remaining inline backticks so bold+code spans never leave literal `
+    text = text.replace("`", "")
     return text.strip()
 
 
