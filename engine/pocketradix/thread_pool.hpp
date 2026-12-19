@@ -134,7 +134,8 @@ private:
 
     void run_parallel(int n, int chunk, const std::function<void(int, int)>& fn) {
         std::atomic<int> next_chunk(0);
-        std::atomic<int> remaining(num_threads_);
+        // Only helper workers decrement this counter (caller drains inline).
+        std::atomic<int> remaining(num_threads_ - 1);
         std::mutex done_mu;
         std::condition_variable done_cv;
         std::atomic<bool> done(false);
