@@ -35,8 +35,19 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import qualia
-from qualia import colors
+try:
+    import qualia
+    from qualia import colors
+    HAS_QUALIA = True
+except Exception:
+    qualia = None
+    HAS_QUALIA = False
+
+    class _FallbackColors:
+        theme_red = "#d62728"
+        theme_blue = "#1f77b4"
+
+    colors = _FallbackColors()
 
 from q4steer_ops import (
     ClosedLoopTelemetryController,
@@ -374,11 +385,15 @@ def make_plots(arch_rows: list[dict[str, Any]], scaling_rows: list[dict[str, Any
     ax1.set_title("Steering + RMSNorm Latency Across 2025–2026 Local LLM Architectures")
     ax1.grid(axis="x", alpha=0.3)
     ax1.legend(loc="upper right", frameon=True, fontsize=9)
-    qualia.style(fig1)
+    if HAS_QUALIA:
+        qualia.style(fig1)
 
     fig1_svg = out_dir / "q4steer_ops_arch_latency.svg"
     fig1_png = out_dir / "q4steer_ops_arch_latency.png"
-    qualia.save_figure(fig1, str(fig1_svg))
+    if HAS_QUALIA:
+        qualia.save_figure(fig1, str(fig1_svg))
+    else:
+        fig1.savefig(str(fig1_svg), bbox_inches="tight")
     fig1.savefig(fig1_png, dpi=160, bbox_inches="tight")
     plt.close(fig1)
 
@@ -400,11 +415,15 @@ def make_plots(arch_rows: list[dict[str, Any]], scaling_rows: list[dict[str, Any
         ax.legend(loc="upper left", frameon=True, fontsize=8.5)
     ax_l.set_ylabel("Per-Layer Latency (ms)")
     fig2.suptitle("Per-Layer Steering + RMSNorm Scaling vs. Token Count (K=4, 1-Thread CPU FP32)", fontsize=11)
-    qualia.style(fig2)
+    if HAS_QUALIA:
+        qualia.style(fig2)
 
     fig2_svg = out_dir / "q4steer_ops_token_scaling.svg"
     fig2_png = out_dir / "q4steer_ops_token_scaling.png"
-    qualia.save_figure(fig2, str(fig2_svg))
+    if HAS_QUALIA:
+        qualia.save_figure(fig2, str(fig2_svg))
+    else:
+        fig2.savefig(str(fig2_svg), bbox_inches="tight")
     fig2.savefig(fig2_png, dpi=160, bbox_inches="tight")
     plt.close(fig2)
 
@@ -432,25 +451,28 @@ async def main() -> None:
         encoding="utf-8",
     )
 
-    # Persist verified rows to Qualia runtime table
-    tbl = qualia.table(
-        "q4steer-ops-benchmark",
-        title="Fused vs unfused steering RMSNorm across 2026 local models",
-        replace_own=True,
-    )
-    row_ids = [f"{r['benchmark_type']}:{r['model']}:{r['regime']}" for r in all_rows]
-    receipt = await tbl.write(all_rows, row_ids=row_ids)
-    await tbl.flush()
-    print(f"Recorded {len(all_rows)} verified benchmark rows -> table_id={receipt.get('table_id')}")
+    if HAS_QUALIA:
+        # Persist verified rows to Qualia runtime table
+        tbl = qualia.table(
+            "q4steer-ops-benchmark",
+            title="Fused vs unfused steering RMSNorm across 2026 local models",
+            replace_own=True,
+        )
+        row_ids = [f"{r['benchmark_type']}:{r['model']}:{r['regime']}" for r in all_rows]
+        receipt = await tbl.write(all_rows, row_ids=row_ids)
+        await tbl.flush()
+        print(f"Recorded {len(all_rows)} verified benchmark rows -> table_id={receipt.get('table_id')}")
 
-    # Record headline correctness errors as runtime evidence
-    r_fp32 = await qualia.add_evidence(
-        "max_fp32_err", description="Maximum FP32 norm error across all 6 2025-2026 model architectures"
-    )
-    r_fp16 = await qualia.add_evidence(
-        "max_fp16_err", description="Maximum FP16 norm error across all 6 2025-2026 model architectures"
-    )
-    print(f"Recorded correctness evidence: fp32={r_fp32.get('claim_id')}, fp16={r_fp16.get('claim_id')}")
+        # Record headline correctness errors as runtime evidence
+        r_fp32 = await qualia.add_evidence(
+            "max_fp32_err", description="Maximum FP32 norm error across all 6 2025-2026 model architectures"
+        )
+        r_fp16 = await qualia.add_evidence(
+            "max_fp16_err", description="Maximum FP16 norm error across all 6 2025-2026 model architectures"
+        )
+        print(f"Recorded correctness evidence: fp32={r_fp32.get('claim_id')}, fp16={r_fp16.get('claim_id')}")
+    else:
+        print("Qualia runtime not installed; skipped runtime table/evidence persistence (JSON + figures still written).")
 
     fig1_svg, fig2_svg = make_plots(arch_rows, scaling_rows, out_dir / "figures")
     print(f"Saved figures: {fig1_svg}, {fig2_svg}")
