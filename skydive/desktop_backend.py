@@ -17,6 +17,7 @@ Also provides clean, modular hooks for:
 from __future__ import annotations
 
 import html
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
@@ -283,3 +284,20 @@ class PlaywrightBrowserBackend:
     def close(self) -> None:
         self._browser.close()
         self._pw.stop()
+
+
+def create_desktop_backend(prefer: str = "auto", initial_page: str = "dashboard"):
+    """Select the real OS backend when available; fall back to HeadlessWebDomBackend."""
+    if prefer == "playwright":
+        try:
+            return PlaywrightBrowserBackend()
+        except Exception:
+            pass
+    if prefer in ("auto", "windows_uia") and sys.platform == "win32":
+        try:
+            from windows_uia_backend import WindowsUIABackend
+            return WindowsUIABackend()
+        except Exception:
+            if prefer == "windows_uia":
+                raise
+    return HeadlessWebDomBackend(initial_page=initial_page)

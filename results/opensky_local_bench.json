@@ -1,0 +1,33 @@
+{
+  "generated_at": "2026-12-19T00:26:03.867988+00:00",
+  "git_sha": "fb7b016a778f8d7e802acb466a735139cf8adf5b",
+  "host": {
+    "platform": "Windows-10-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python": "3.11.16"
+  },
+  "measurement_type": "real_hardware",
+  "windows_11_cpu_igpu": {
+    "measurement_type": "real_hardware",
+    "cpu_name": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "out_dim": 2048,
+    "in_dim": 2048,
+    "scalar_ms": 6.4033,
+    "simd_ms": 1.6448,
+    "speedup_x": 3.893,
+    "effective_gbs": 1.917,
+    "equivalent_tok_s": 608.0,
+    "backend": "AVX2+FMA",
+    "prefill_backend": "CPU",
+    "vulkan_status": "UMA iGPU detected: AMD Radeon (TM) Graphics"
+  },
+  "engine_gates": {
+    "simd_parity": true,
+    "redteam": true
+  },
+  "deferred_hardware": {
+    "android_galaxy_f23": "requires live adb device (see benchmarks/profile_android_f23.sh)",
+    "windows_11_sustained_thermal": "requires 5-minute profile run (see benchmarks/profile_win11.ps1)",
+    "vulkan_igpu_prefill": "requires glslc SPIR-V build (CMake auto-compiles when glslc present)"
+  }
+}

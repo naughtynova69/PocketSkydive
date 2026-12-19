@@ -1,0 +1,69 @@
+{
+  "fixture_check": {
+    "measurement_type": "cpu_dryrun",
+    "fixture": "C:\\Research Project\\prep\\fixtures\\mini_hybrid_v2.pkrdx",
+    "file_size_bytes": 161920,
+    "header": {
+      "magic": "PKR2",
+      "version": 2,
+      "header_bytes": 256,
+      "flags": 191,
+      "num_layers": 2,
+      "hidden_dim": 64,
+      "num_q_heads": 4,
+      "num_kv_heads": 2,
+      "head_dim": 16,
+      "intermediate_dim": 128,
+      "vocab_size": 64,
+      "num_experts": 4,
+      "top_k_experts": 2,
+      "quant_mode": 4,
+      "group_size": 32,
+      "max_seq_len": 512,
+      "rope_theta": 1000000.0,
+      "rms_norm_eps": 9.999999974752427e-07,
+      "num_merges": 0,
+      "bos": 1,
+      "eos": 2,
+      "pad": 0,
+      "steering_rank": 4,
+      "layer_table_entries": 2,
+      "section_offsets": [
+        256,
+        1920,
+        2112,
+        11456,
+        12544,
+        20736,
+        20928,
+        161792,
+        0,
+        0
+      ]
+    },
+    "section_sizes": {
+      "TOKENIZER": 1664,
+      "XGRAMMAR": 192,
+      "GUI_JEPA": 9344,
+      "STEERING": 1088,
+      "EMBED": 8192,
+      "LAYER_TBL": 192,
+      "LAYERS": 140864,
+      "FINAL_NRM": 128,
+      "LM_HEAD": 0,
+      "RESERVED": 0
+    },
+    "layer_records_ok": 2,
+    "num_layers": 2,
+    "issues": [],
+    "passed": true
+  },
+  "quant_parity": {
+    "measurement_type": "cpu_dryrun",
+    "cases": 4,
+    "worst_dequant_abs_err_fp32": 0.013333924114704132,
+    "worst_q8_factored_abs_err": 0.006824729542131536,
+    "passed": true
+  },
+  "hf_ref": null
+}

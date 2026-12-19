@@ -1,4 +1,5 @@
 # Build artifacts
+build/
 engine/build/
 engine/bin/
 *.o
@@ -16,6 +17,7 @@ engine/bin/
 *.pth
 *.bin
 !prep/fixtures/.gitkeep
+!prep/fixtures/gui_jepa_int8.bin
 
 # Python / uv
 .venv/
@@ -30,10 +32,15 @@ results/*
 !results/figures/*.png
 !results/systems_bench_sm75.json
 !results/pocketradix_sim_results.json
+!results/opensky_local_bench.json
+!results/pkrdx_v2_parity.json
+!results/redteam_firewall_suite.json
+!results/opensky_e2e_verification.json
 outputs/
 *.jsonl
 
 # OS / Editor
+.mcp-trash/
 .DS_Store
 .vscode/
 .idea/

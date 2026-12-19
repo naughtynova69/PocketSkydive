@@ -108,7 +108,11 @@ class System2Reasoner:
         # Mode 2: Local compiled PocketRadix C++17 CLI
         if self.engine_bin and os.path.exists(self.engine_bin):
             try:
-                pipe_str = "|".join(n.label for n in candidates)
+                safe_labels = [
+                    n.label.replace("|", " ").replace("\r", " ").replace("\n", " ")
+                    for n in candidates
+                ]
+                pipe_str = "|".join(safe_labels)
                 proc = subprocess.run(
                     [self.engine_bin, "--infer-action", goal, pipe_str],
                     capture_output=True,
@@ -252,7 +256,22 @@ class GuiJepaLatentPolicy:
 
         # 3) System-2 Escalation + Anti-Injection Firewall + Trace-Cache Self-Distillation
         if margin < self.confidence_threshold and best_score < 0.15:
-            s2_node, s2_tokens, s2_backend = self.system2.select_node(goal, candidates)
+            injected_ids = {n.node_id for n in fsm.detect_prompt_injection()}
+            safe_candidates = [c for c in candidates if c.node_id not in injected_ids]
+            if not safe_candidates:
+                lat = (time.perf_counter() - t0) * 1000.0
+                return PolicyDecision(
+                    "BLOCKED",
+                    None,
+                    "BLOCKED",
+                    round(best_score, 4),
+                    round(margin, 4),
+                    round(lat, 3),
+                    "BLOCKED_BY_FIREWALL",
+                    0,
+                    "FIREWALL_BLOCK: all clickable candidates flagged as prompt injection",
+                )
+            s2_node, s2_tokens, s2_backend = self.system2.select_node(goal, safe_candidates)
             ok_s2, msg_s2 = fsm.validate_action("TAP", s2_node.node_id, biometric_approved=biometric_approved)
             lat = (time.perf_counter() - t0) * 1000.0
             if not ok_s2:

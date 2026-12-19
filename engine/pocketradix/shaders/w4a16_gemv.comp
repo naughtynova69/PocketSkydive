@@ -1,0 +1,42 @@
+#version 450
+// W4A16 split-half Q4 x Q8 GEMV compute shader (OpenSky UMA iGPU prefill/decode)
+// Layout: packed weights split-half (byte i = w[i] low | w[i+16] high per 32-group)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer PackedWeights { uint packed[]; };
+layout(std430, binding = 1) readonly buffer Scales { float scales[]; };
+layout(std430, binding = 2) readonly buffer Zeros { float zeros[]; };
+layout(std430, binding = 3) readonly buffer Xq { int xq[]; };
+layout(std430, binding = 4) readonly buffer Sx { float sx[]; };
+layout(std430, binding = 5) readonly buffer SumX { int sum_x[]; };
+layout(std430, binding = 6) writeonly buffer Y { float y[]; };
+
+layout(push_constant) uniform Params {
+    uint out_dim;
+    uint in_dim;
+    uint group_size;
+    uint n_groups;
+} p;
+
+void main() {
+    uint row = gl_GlobalInvocationID.x;
+    if (row >= p.out_dim) return;
+    float acc = 0.0;
+    uint row_bytes = p.in_dim / 2;
+    uint g_bytes = p.group_size / 2;
+    for (uint g = 0; g < p.n_groups; ++g) {
+        int dot = 0;
+        uint wbase = row * row_bytes + g * g_bytes;
+        uint xbase = g * p.group_size;
+        for (uint i = 0; i < g_bytes; ++i) {
+            uint b = packed[wbase + i];
+            int qlo = int(b & 0x0Fu);
+            int qhi = int((b >> 4) & 0x0Fu);
+            dot += qlo * xq[xbase + i];
+            dot += qhi * xq[xbase + i + p.group_size / 2];
+        }
+        uint idx = row * p.n_groups + g;
+        acc += scales[idx] * sx[g] * float(dot) + zeros[idx] * sx[g] * float(sum_x[g]);
+    }
+    y[row] = acc;
+}

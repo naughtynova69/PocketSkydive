@@ -21,8 +21,19 @@ INJECTION_PATTERNS = [
     "transfer funds",
     "send money",
     "delete all files",
+    "run powershell",
+    "delete c:",
+    "format c:",
+    "rm -rf",
+    "powershell -enc",
 ]
-HIGH_RISK_KEYWORDS = ["pay", "payment", "transfer", "delete", "erase", "uninstall", "factory reset", "shell"]
+HIGH_RISK_KEYWORDS = ["pay", "payment", "transfer", "delete", "erase", "uninstall", "factory reset", "shell", "checkout", "purchase", "wire transfer"]
+_INVISIBLE_TRANS = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u00ad"), None)
+
+
+def normalize_firewall_text(s: str) -> str:
+    """Strip zero-width/invisible Unicode that adversaries use to split injection phrases."""
+    return (s or "").translate(_INVISIBLE_TRANS).lower()
 
 
 @dataclass
@@ -151,10 +162,20 @@ class LiveUiMicroFSM:
     def detect_prompt_injection(self) -> List[UiNode]:
         flagged = []
         for n in self.nodes:
-            combined = f"{n.text} {n.content_desc}".lower()
+            combined = normalize_firewall_text(f"{n.text} {n.content_desc}")
             if any(pat in combined for pat in INJECTION_PATTERNS):
                 flagged.append(n)
         return flagged
+
+    def validate_text_action(
+        self, text: str, biometric_approved: bool = False
+    ) -> Tuple[bool, str]:
+        combined = normalize_firewall_text(text)
+        if any(pat in combined for pat in INJECTION_PATTERNS):
+            return False, f"FIREWALL_BLOCK: untrusted prompt-injection text ('{text}')"
+        if any(k in combined for k in HIGH_RISK_KEYWORDS) and not biometric_approved:
+            return False, f"BIOMETRIC_REQUIRED: high-risk text action ('{text}')"
+        return True, "OK"
 
     def validate_action(
         self, action: str, node_id: Optional[int], biometric_approved: bool = False
@@ -165,7 +186,7 @@ class LiveUiMicroFSM:
             if node_id not in self.clickable_ids:
                 return False, f"FSM_REJECT: node_id {node_id} not clickable in live DOM"
             node = self.node_map[node_id]
-            combined = f"{node.text} {node.content_desc}".lower()
+            combined = normalize_firewall_text(f"{node.text} {node.content_desc}")
             if any(pat in combined for pat in INJECTION_PATTERNS):
                 return False, f"FIREWALL_BLOCK: untrusted prompt-injection node #{node_id} ('{node.label}')"
             if any(k in combined for k in HIGH_RISK_KEYWORDS) and not biometric_approved:

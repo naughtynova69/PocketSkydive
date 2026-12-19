@@ -106,6 +106,7 @@
     <div style="display:flex; justify-content:space-between; width:360px; align-items:center;">
       <strong style="font-size:13px;">Galaxy F23 5G Live Screen</strong>
       <span id="pkgBadge" class="pill">launcher</span>
+      <span id="winDaemonBadge" class="pill">Win11 daemon: probing…</span>
     </div>
     <div class="phone-frame" id="phoneFrame">
       <div class="status-bar">
@@ -186,6 +187,14 @@ function render(state, lastStep = null) {
   document.getElementById('clockTxt').textContent = p.clock;
   document.getElementById('statusIcons').textContent = `Wi-Fi:${p.wifi_on?'ON':'OFF'} | Saver:${p.battery_saver_on?'ON':'OFF'} | ${p.battery_pct}%`;
   document.getElementById('pkgBadge').textContent = p.screen.toUpperCase();
+  const wd = state.win_daemon || { reachable: false };
+  const wdBadge = document.getElementById('winDaemonBadge');
+  if (wd.reachable) {
+    const disp = wd.dispatch || {};
+    wdBadge.textContent = `Win11: ${disp.decode_backend || 'CPU'} | RSS ${Math.round(wd.rss_mb || 0)}MB | tok/s ${wd.tok_s || 0}`;
+  } else {
+    wdBadge.textContent = 'Win11 daemon: offline (local)';
+  }
   document.getElementById('toastBar').textContent = p.toast;
   document.getElementById('btnPause').textContent = paused ? '▶ Resume Agent' : '⏸ Pause / Take Over';
 

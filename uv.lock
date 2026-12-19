@@ -2277,8 +2277,8 @@ wheels = [
 ]
 
 [[package]]
-name = "pocketradix"
-version = "0.2.0"
+name = "pocketskydive"
+version = "0.3.0"
 source = { virtual = "." }
 dependencies = [
     { name = "matplotlib" },

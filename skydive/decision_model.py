@@ -249,6 +249,7 @@ class PocketSkydiveEngine:
 
     def reset_all(self) -> None:
         self.sim.reset()
+        self.trace_cache.clear()
         self.paused_by_human = False
         self.step_counter = 0
         self.logs.clear()
@@ -257,6 +258,7 @@ class PocketSkydiveEngine:
         self.stats["tier2_escalations"] = 0
         self.stats["visual_fallbacks"] = 0
         self.stats["firewall_blocks"] = 0
+        self.stats["distillations"] = 0
         self.stats["total_tokens_decoded"] = 0
         self.stats["total_latency_ms"] = 0.0
 
@@ -315,6 +317,19 @@ class PocketSkydiveEngine:
             # Non-DOM canvas/game screen -> optional UI-TARS-2 visual grounding fallback
             v_label, v_bounds, v_conf = self.visual_fallback.ground_action(goal)
             lat = round((time.perf_counter() - t0) * 1000.0, 3)
+            ok_goal, msg_goal = fsm.validate_text_action(goal, biometric_approved=biometric_approved)
+            ok_lbl, msg_lbl = fsm.validate_text_action(v_label, biometric_approved=biometric_approved)
+            if not ok_goal or not ok_lbl:
+                block_msg = msg_goal if not ok_goal else msg_lbl
+                self.stats["firewall_blocks"] += 1
+                res = SkydiveStepResult(
+                    self.step_counter, goal, "BLOCK_FIREWALL", -1, "BLOCKED", v_label,
+                    list(v_bounds), round(v_conf, 4), 0.0, lat, 0, prefix_hash,
+                    f"🛡 FIREWALL BLOCKED VISUAL FALLBACK: {block_msg}", block_msg,
+                    norm_entropy=1.0, confidence=round(v_conf, 4),
+                )
+                self._record(res)
+                return res
             toast = self._apply_action(v_label, list(v_bounds), 2, "VISUAL_FALLBACK", lat)
             self.stats["visual_fallbacks"] += 1
             self.stats["total_latency_ms"] += lat
@@ -353,7 +368,23 @@ class PocketSkydiveEngine:
 
         # Calibrated Entropy + Margin DecisionGate: escalate to Tier 2 when uncertain
         if g_eval["escalate"]:
-            s2_node, s2_toks, s2_src = self.system2.select_node(goal, candidates)
+            injected_ids = {n.node_id for n in fsm.detect_prompt_injection()}
+            safe_candidates = [c for c in candidates if c.node_id not in injected_ids]
+            if not safe_candidates:
+                lat = round((time.perf_counter() - t0) * 1000.0, 3)
+                self.stats["firewall_blocks"] += 1
+                if self.backend is None:
+                    self.sim.clear_attack()
+                block_msg = "FIREWALL_BLOCK: all clickable candidates flagged as prompt injection"
+                res = SkydiveStepResult(
+                    self.step_counter, goal, "BLOCK_FIREWALL", -1, "BLOCKED", best_node.label,
+                    list(best_node.bounds), round(best_score, 4), round(margin, 4), lat, 0, prefix_hash,
+                    f"🛡 FIREWALL BLOCKED S2: {block_msg}", block_msg,
+                    norm_entropy=round(norm_entropy, 4), confidence=round(confidence, 4),
+                )
+                self._record(res)
+                return res
+            s2_node, s2_toks, s2_src = self.system2.select_node(goal, safe_candidates)
             ok_s2, msg_s2 = fsm.validate_action("TAP", s2_node.node_id, biometric_approved=biometric_approved)
             lat = round((time.perf_counter() - t0) * 1000.0, 3)
             if not ok_s2:

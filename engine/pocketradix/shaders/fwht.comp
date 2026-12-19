@@ -1,0 +1,27 @@
+#version 450
+// Normalized FWHT compute shader (power-of-2 n, single workgroup per vector)
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+layout(std430, binding = 0) buffer Data { float x[]; };
+layout(push_constant) uniform Params { uint n; uint vec_offset; } p;
+
+shared float s[256];
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    if (tid >= p.n) return;
+    s[tid] = x[p.vec_offset + tid];
+    barrier();
+    for (uint len = 1; len < p.n; len <<= 1) {
+        if ((tid & len) == 0) {
+            float a = s[tid];
+            float b = s[tid + len];
+            barrier();
+            s[tid] = a + b;
+            s[tid + len] = a - b;
+        } else {
+            barrier();
+        }
+        barrier();
+    }
+    float inv = inverseSqrt(float(p.n));
+    x[p.vec_offset + tid] = s[tid] * inv;
+}

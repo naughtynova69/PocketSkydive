@@ -132,6 +132,46 @@ int main() {
     assert(max_err == 0.0f);
     assert(tel.zero_stall_pct() > 85.0);
 
+    // Negative layer guards must be safe no-ops / nullptr
+    prefetcher.enqueue_prefetch(-1, {});
+    prefetcher.wait_bank(-1);
+    assert(prefetcher.get_staged_expert(-1, 0) == nullptr);
+    assert(!prefetcher.acquire_bank(-1));
+    prefetcher.release_bank(-1);
+
+    // Explicit MinGW / async thread telemetry check
+    if (DoubleBufferedExpertPrefetcher::is_async_enabled()) {
+        assert(prefetcher.sync_fallback_enqueues() == 0);
+    } else {
+        assert(prefetcher.sync_fallback_enqueues() > 0);
+    }
+
+    // Reader-lease acquire_bank / release_bank prevents same-bank overwrite while leased
+    std::vector<std::pair<int, const uint8_t*>> lease_items = {
+        {hot_cutoff, reinterpret_cast<const uint8_t*>(weights[0][hot_cutoff].data())}
+    };
+    prefetcher.enqueue_prefetch(0, lease_items);
+    assert(prefetcher.acquire_bank(0));
+    assert(prefetcher.get_staged_expert(0, hot_cutoff) != nullptr);
+#if POCKETRADIX_HAS_STD_THREAD
+    std::atomic<bool> enqueued_same_bank{false};
+    std::vector<std::pair<int, const uint8_t*>> overwrite_items = {
+        {hot_cutoff + 1, reinterpret_cast<const uint8_t*>(weights[3][hot_cutoff + 1].data())}
+    };
+    std::thread writer([&]() {
+        prefetcher.enqueue_prefetch(3, overwrite_items);
+        enqueued_same_bank.store(true, std::memory_order_release);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    assert(!enqueued_same_bank.load(std::memory_order_acquire));
+    prefetcher.release_bank(0);
+    writer.join();
+    assert(enqueued_same_bank.load(std::memory_order_acquire));
+    assert(prefetcher.get_staged_expert(3, hot_cutoff + 1) != nullptr);
+#else
+    prefetcher.release_bank(0);
+#endif
+
     std::cout << "[PASS] test_async_expert_prefetch (bit-exact max_err=" << max_err
               << ", zero_stall=" << tel.zero_stall_pct() << "%, hot=" << tel.vram_hot_hits
               << ", prefetch=" << tel.prefetch_hits << ", sync_miss=" << tel.sync_misses
