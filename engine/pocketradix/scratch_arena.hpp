@@ -48,6 +48,15 @@ public:
         o.base_ = nullptr; o.capacity_ = 0; o.cursor_ = 0; o.peak_ = 0;
     }
 
+    ScratchArena& operator=(ScratchArena&& o) noexcept {
+        if (this != &o) {
+            aligned_free_64(base_);
+            base_ = o.base_; capacity_ = o.capacity_; cursor_ = o.cursor_; peak_ = o.peak_;
+            o.base_ = nullptr; o.capacity_ = 0; o.cursor_ = 0; o.peak_ = 0;
+        }
+        return *this;
+    }
+
     void reset() { cursor_ = 0; }
 
     void* alloc(size_t bytes, size_t alignment = 64) {

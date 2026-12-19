@@ -1,0 +1,10 @@
+{
+  "measurement_type": "cpu_dryrun",
+  "fixture": "prep/fixtures/mini_hybrid_v2.pkrdx",
+  "max_abs_diff_token0_pos0": 3.814697265625e-06,
+  "max_rel_diff_token0_pos0": 2.9982085703791984e-07,
+  "max_abs_diff_token1_pos1": 3.337860107421875e-06,
+  "max_rel_diff_token1_pos1": 3.0457421742700575e-07,
+  "tolerance_rel": 0.001,
+  "passed": true
+}

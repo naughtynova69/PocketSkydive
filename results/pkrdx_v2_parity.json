@@ -65,5 +65,6 @@
     "worst_q8_factored_abs_err": 0.006824729542131536,
     "passed": true
   },
-  "hf_ref": null
+  "hf_ref": null,
+  "greedy_parity": null
 }

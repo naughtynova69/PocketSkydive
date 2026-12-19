@@ -34,6 +34,13 @@ def main() -> None:
     checks = []
     checks.append(run([os.path.join("build", "test_simd_parity.exe")]))
     checks.append(run([os.path.join("build", "test_pkrdx_v2.exe")]))
+    checks.append(run([os.path.join("build", "test_pkrdx_v2_runtime.exe"),
+                       "--model", "prep/fixtures/mini_hybrid_v2.pkrdx",
+                       "--dump", "build/v2_runtime_logits.json"]))
+    checks.append(run([sys.executable, "prep/verify_v2_runtime_parity.py",
+                       "--fixture", "prep/fixtures/mini_hybrid_v2.pkrdx",
+                       "--logits", "build/v2_runtime_logits.json",
+                       "--out-json", "results/v2_runtime_parity.json"]))
     checks.append(run([os.path.join("build", "opensky_win_daemon.exe"), "--self-test"]))
     checks.append(run([os.path.join("build", "win_overlay.exe"), "--self-test"]))
     checks.append(run([sys.executable, "prep/verify_pkrdx_v2_parity.py",

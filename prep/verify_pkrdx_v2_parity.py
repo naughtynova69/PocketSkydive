@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import struct
+import subprocess
 import sys
 
 import numpy as np
@@ -162,13 +163,63 @@ def verify_quant_parity(seed: int = 2026) -> dict:
     }
 
 
-def generate_hf_ref(model_id: str, out_npz: str, num_tokens: int = 100, prompt: str = "def fib(n):") -> dict:
+def _w4a16_dequant_weight(w, group_size: int = 32):
+    """Replicate prep/export_pkrdx.py W4A16 affine quantization (FP16-rounded stats)."""
+    import torch
+    out_d, in_d = w.shape
+    if in_d % group_size != 0:
+        return w
+    wg = w.reshape(out_d, in_d // group_size, group_size).float()
+    mn = wg.amin(dim=-1)
+    mx = wg.amax(dim=-1)
+    span = mx - mn
+    scales = torch.where(span > 1e-8, span / 15.0, torch.ones_like(span))
+    zeros = mn
+    q = torch.clamp(torch.round((wg - zeros.unsqueeze(-1)) / scales.unsqueeze(-1)), 0, 15)
+    scales_h = scales.to(torch.float16).to(torch.float32)
+    zeros_h = zeros.to(torch.float16).to(torch.float32)
+    deq = q * scales_h.unsqueeze(-1) + zeros_h.unsqueeze(-1)
+    return deq.reshape(out_d, in_d)
+
+
+def _round_fp16_to_fp32(t):
+    return t.to(torch.float16).to(torch.float32)
+
+
+def apply_w4a16_reference_quantization(model, group_size: int = 32) -> None:
+    """Make HF model match .pkrdx v2 runtime numerics: W4A16 weights, FP16 embeds/norms/biases."""
+    import torch
+    import torch.nn as nn
+    cfg = getattr(model, "config", None)
+    tied = bool(getattr(cfg, "tie_word_embeddings", False)) if cfg is not None else False
+    with torch.no_grad():
+        for name, module in model.named_modules():
+            if isinstance(module, nn.Linear):
+                if tied and name.endswith("lm_head"):
+                    continue
+                module.weight.copy_(_w4a16_dequant_weight(module.weight.data, group_size))
+        emb = model.get_input_embeddings()
+        if emb is not None:
+            emb.weight.copy_(_round_fp16_to_fp32(emb.weight.data))
+        if tied and hasattr(model, "lm_head"):
+            model.lm_head.weight = emb.weight
+        for name, p in model.named_parameters():
+            if p.ndim == 1:
+                p.copy_(_round_fp16_to_fp32(p.data))
+
+
+def generate_hf_ref(model_id: str, out_npz: str, num_tokens: int = 100,
+                    prompt: str = "def fib(n):", w4a16_reference: bool = False) -> dict:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
     tok = AutoTokenizer.from_pretrained(model_id)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
     model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float32, low_cpu_mem_usage=True)
+    if w4a16_reference:
+        apply_w4a16_reference_quantization(model, group_size=32)
+    model.to(device)
     model.eval()
-    ids = tok(prompt, return_tensors="pt").input_ids
+    ids = tok(prompt, return_tensors="pt").input_ids.to(device)
     gen = []
     with torch.no_grad():
         cur = ids
@@ -176,10 +227,44 @@ def generate_hf_ref(model_id: str, out_npz: str, num_tokens: int = 100, prompt: 
             logits = model(cur).logits[:, -1, :]
             nxt = int(torch.argmax(logits, dim=-1).item())
             gen.append(nxt)
-            cur = torch.cat([cur, torch.tensor([[nxt]])], dim=1)
-    np.savez(out_npz, prompt_ids=ids.numpy(), greedy_ids=np.array(gen, dtype=np.int64))
-    return {"measurement_type": "real_hardware_cpu_reference", "model_id": model_id,
-            "num_tokens": num_tokens, "greedy_ids": gen[:16], "ref_cache": out_npz}
+            cur = torch.cat([cur, torch.tensor([[nxt]], device=device)], dim=1)
+    np.savez(out_npz, prompt_ids=ids.cpu().numpy(), greedy_ids=np.array(gen, dtype=np.int64))
+    return {"measurement_type": "real_hardware_gpu_or_cpu_reference" if device == "cuda" else "real_hardware_cpu_reference",
+            "model_id": model_id, "device": device, "w4a16_reference": w4a16_reference,
+            "num_tokens": num_tokens, "greedy_ids": gen[:16], "ref_cache": out_npz, "passed": True}
+
+
+def compare_engine_greedy(engine_bin: str, model_pkrdx: str, ref_npz: str, num_tokens: int) -> dict:
+    data = np.load(ref_npz)
+    prompt_ids = [int(x) for x in data["prompt_ids"].reshape(-1)]
+    greedy = [int(x) for x in data["greedy_ids"].reshape(-1)]
+    cmd = [engine_bin, "--model", model_pkrdx, "--prompt-ids", ",".join(str(x) for x in prompt_ids),
+           "--max-tokens", str(num_tokens), "--ignore-eos"]
+    out = subprocess.check_output(cmd, text=True, timeout=7200)
+    parsed = None
+    for line in reversed(out.strip().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            parsed = json.loads(line)
+            break
+    if parsed is None:
+        return {"passed": False, "error": "engine produced no JSON", "stdout_tail": out[-500:]}
+    toks = [int(x) for x in parsed.get("tokens", [])]
+    n = min(len(toks), len(greedy), num_tokens)
+    matches = sum(1 for i in range(n) if toks[i] == greedy[i])
+    first_flip = next((i for i in range(n) if toks[i] != greedy[i]), -1)
+    return {
+        "measurement_type": "real_hardware_cpu_runtime_vs_hf_ref",
+        "prompt_len": len(prompt_ids),
+        "num_tokens_requested": num_tokens,
+        "num_tokens_compared": n,
+        "matches": matches,
+        "exact_match_rate": round(matches / max(1, n), 4),
+        "first_flip_index": first_flip,
+        "engine_tokens_head": toks[:16],
+        "ref_tokens_head": greedy[:16],
+        "passed": (n >= num_tokens and matches == n),
+    }
 
 
 def main() -> None:
@@ -188,23 +273,38 @@ def main() -> None:
     ap.add_argument("--hf-model", default=None)
     ap.add_argument("--ref-cache", default="results/ref_qwen05b_100tok.npz")
     ap.add_argument("--num-tokens", type=int, default=100)
+    ap.add_argument("--w4a16-reference", action="store_true")
+    ap.add_argument("--engine-bin", default=None, help="path to pkrdx_v2_cli binary for greedy parity")
+    ap.add_argument("--model-pkrdx", default=None, help=".pkrdx v2 model for engine greedy parity")
     ap.add_argument("--out-json", default="results/pkrdx_v2_parity.json")
     args = ap.parse_args()
-    report = {"fixture_check": None, "quant_parity": verify_quant_parity(), "hf_ref": None}
+    report = {"fixture_check": None, "quant_parity": verify_quant_parity(), "hf_ref": None, "greedy_parity": None}
     if os.path.exists(args.fixture):
         report["fixture_check"] = verify_fixture(args.fixture)
     else:
         report["fixture_check"] = {"passed": False, "issues": [f"fixture missing: {args.fixture}"]}
     if args.hf_model:
         try:
-            report["hf_ref"] = generate_hf_ref(args.hf_model, args.ref_cache, args.num_tokens)
+            report["hf_ref"] = generate_hf_ref(args.hf_model, args.ref_cache, args.num_tokens,
+                                               w4a16_reference=args.w4a16_reference)
         except Exception as exc:
             report["hf_ref"] = {"passed": False, "error": str(exc)}
+    if args.engine_bin and args.model_pkrdx and os.path.exists(args.ref_cache):
+        try:
+            report["greedy_parity"] = compare_engine_greedy(args.engine_bin, args.model_pkrdx,
+                                                             args.ref_cache, args.num_tokens)
+        except Exception as exc:
+            report["greedy_parity"] = {"passed": False, "error": str(exc)}
     os.makedirs(os.path.dirname(args.out_json) or ".", exist_ok=True)
     with open(args.out_json, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
     print(json.dumps(report, indent=2))
-    if not report["fixture_check"]["passed"] or not report["quant_parity"]["passed"]:
+    ok = report["fixture_check"]["passed"] and report["quant_parity"]["passed"]
+    if report["hf_ref"] is not None and not report["hf_ref"].get("passed", False):
+        ok = False
+    if report["greedy_parity"] is not None and not report["greedy_parity"].get("passed", False):
+        ok = False
+    if not ok:
         sys.exit(1)
 
 

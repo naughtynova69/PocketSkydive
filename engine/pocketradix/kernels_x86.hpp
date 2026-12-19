@@ -31,6 +31,7 @@ struct CpuFeatures {
     bool fma = false;
     bool avx512f = false;
     bool avx512vnni = false;
+    bool f16c = false;
 };
 
 inline void cpuid_raw(unsigned leaf, unsigned subleaf,
@@ -62,6 +63,7 @@ inline CpuFeatures detect_cpu_features() {
         f.sse2 = (edx & (1u << 26)) != 0;
         f.avx = (ecx & (1u << 28)) != 0;
         f.fma = (ecx & (1u << 12)) != 0;
+        f.f16c = (ecx & (1u << 29)) != 0;
         bool osxsave = (ecx & (1u << 27)) != 0;
         bool os_avx = false;
         if (f.avx && osxsave) {
@@ -561,6 +563,161 @@ inline void gemv_ternary_scalar(int out_dim, int in_dim, const uint8_t* packed,
         }
         y[r] = acc * row_scales[r];
     }
+}
+
+// ---------------------------------------------------------------------------
+// FP16-stats variants for .pkrdx v2 runtime (scales/zeros stored as FP16)
+// ---------------------------------------------------------------------------
+inline float f16_to_f32(uint16_t h) {
+    uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+    uint32_t exp = (h >> 10) & 0x1Fu;
+    uint32_t mant = h & 0x3FFu;
+    uint32_t f;
+    if (exp == 0) {
+        if (mant == 0) {
+            f = sign;
+        } else {
+            exp = 1;
+            while ((mant & 0x400u) == 0) { mant <<= 1; --exp; }
+            mant &= 0x3FFu;
+            f = sign | ((exp + 127u - 15u) << 23) | (mant << 13);
+        }
+    } else if (exp == 31) {
+        f = sign | 0x7F800000u | (mant << 13);
+    } else {
+        f = sign | ((exp + 127u - 15u) << 23) | (mant << 13);
+    }
+    float out;
+    std::memcpy(&out, &f, sizeof(out));
+    return out;
+}
+
+struct Q4MatrixViewF16 {
+    int out_dim = 0;
+    int in_dim = 0;
+    int group_size = 32;
+    int n_groups = 0;
+    const uint8_t* packed = nullptr;
+    const uint16_t* scales = nullptr;
+    const uint16_t* zeros = nullptr;
+};
+
+inline void gemv_w4a16_f16_scalar(const Q4MatrixViewF16& m, const float* x, float* y) {
+    const int n_groups = m.in_dim / m.group_size;
+    std::vector<int8_t> xq(static_cast<size_t>(m.in_dim));
+    std::vector<float> sx(static_cast<size_t>(n_groups));
+    std::vector<int32_t> sum_x(static_cast<size_t>(n_groups));
+    quantize_q8_0(x, m.in_dim, m.group_size, xq.data(), sx.data(), sum_x.data());
+    const int row_bytes = m.in_dim / 2;
+    const int g_bytes = m.group_size / 2;
+    for (int r = 0; r < m.out_dim; ++r) {
+        const uint8_t* row = m.packed + static_cast<size_t>(r) * row_bytes;
+        float acc = 0.0f;
+        for (int g = 0; g < n_groups; ++g) {
+            const uint8_t* grp = row + static_cast<size_t>(g) * g_bytes;
+            const int8_t* xg = xq.data() + static_cast<size_t>(g) * m.group_size;
+            int32_t dot = 0;
+            for (int sub = 0; sub < m.group_size; sub += 32) {
+                const uint8_t* g32 = grp + sub / 2;
+                for (int i = 0; i < 16; ++i) {
+                    uint8_t b = g32[i];
+                    dot += (b & 0x0F) * static_cast<int32_t>(xg[sub + i]);
+                    dot += ((b >> 4) & 0x0F) * static_cast<int32_t>(xg[sub + i + 16]);
+                }
+            }
+            const size_t sidx = static_cast<size_t>(r) * n_groups + g;
+            float sw = f16_to_f32(m.scales[sidx]);
+            float zw = f16_to_f32(m.zeros[sidx]);
+            acc += sw * sx[g] * static_cast<float>(dot) + zw * sx[g] * static_cast<float>(sum_x[g]);
+        }
+        y[r] = acc;
+    }
+}
+
+#if PR_X86 && (defined(__GNUC__) || defined(__clang__))
+#define PR_TARGET_F16C __attribute__((target("avx2,fma,f16c")))
+PR_TARGET_AVX2 inline void gemv_w4a16_f16_avx2_unused() {}
+
+PR_TARGET_AVX2 inline void gemv_w4a16_f16_avx2(const Q4MatrixViewF16& m, const float* x, float* y) {
+    const int n_groups = m.in_dim / m.group_size;
+    const int gs = m.group_size;
+    std::vector<int8_t> xq(static_cast<size_t>(m.in_dim));
+    std::vector<float> sx(static_cast<size_t>(n_groups));
+    std::vector<int32_t> sum_x(static_cast<size_t>(n_groups));
+    quantize_q8_0(x, m.in_dim, gs, xq.data(), sx.data(), sum_x.data());
+    const int row_bytes = m.in_dim / 2;
+    const int g_bytes = gs / 2;
+    int r = 0;
+    for (; r + 3 < m.out_dim; r += 4) {
+        const uint8_t* rows[4];
+        for (int k = 0; k < 4; ++k) rows[k] = m.packed + static_cast<size_t>(r + k) * row_bytes;
+        float a[4] = {0.f, 0.f, 0.f, 0.f};
+        for (int g = 0; g < n_groups; ++g) {
+            const int8_t* xg = xq.data() + static_cast<size_t>(g) * gs;
+            const float sxg = sx[g];
+            const int32_t sumxg = sum_x[g];
+            const size_t goff = static_cast<size_t>(g) * g_bytes;
+            for (int k = 0; k < 4; ++k) {
+                int32_t d = 0;
+                for (int sub = 0; sub < gs; sub += 32) {
+                    d += dot_group_avx2(rows[k] + goff + sub / 2, xg + sub);
+                }
+                const size_t sidx = static_cast<size_t>(r + k) * n_groups + g;
+                float sw = f16_to_f32(m.scales[sidx]);
+                float zw = f16_to_f32(m.zeros[sidx]);
+                a[k] += sw * sxg * static_cast<float>(d) + zw * sxg * static_cast<float>(sumxg);
+            }
+        }
+        for (int k = 0; k < 4; ++k) y[r + k] = a[k];
+    }
+    for (; r < m.out_dim; ++r) {
+        const uint8_t* row = m.packed + static_cast<size_t>(r) * row_bytes;
+        float acc = 0.0f;
+        for (int g = 0; g < n_groups; ++g) {
+            const int8_t* xg = xq.data() + static_cast<size_t>(g) * gs;
+            int32_t dot = 0;
+            for (int sub = 0; sub < gs; sub += 32) {
+                dot += dot_group_avx2(row + static_cast<size_t>(g) * g_bytes + sub / 2, xg + sub);
+            }
+            const size_t sidx = static_cast<size_t>(r) * n_groups + g;
+            float sw = f16_to_f32(m.scales[sidx]);
+            float zw = f16_to_f32(m.zeros[sidx]);
+            acc += sw * sx[g] * static_cast<float>(dot) + zw * sx[g] * static_cast<float>(sum_x[g]);
+        }
+        y[r] = acc;
+    }
+}
+
+PR_TARGET_F16C inline float dot_f32_f16_avx2(const float* x, const uint16_t* row, int n) {
+    __m256 acc = _mm256_setzero_ps();
+    int i = 0;
+    for (; i + 8 <= n; i += 8) {
+        __m128i h = _mm_loadu_si128(reinterpret_cast<const __m128i*>(row + i));
+        __m256 w = _mm256_cvtph_ps(h);
+        acc = _mm256_fmadd_ps(_mm256_loadu_ps(x + i), w, acc);
+    }
+    float tmp[8];
+    _mm256_storeu_ps(tmp, acc);
+    float sum = tmp[0] + tmp[1] + tmp[2] + tmp[3] + tmp[4] + tmp[5] + tmp[6] + tmp[7];
+    for (; i < n; ++i) sum += x[i] * f16_to_f32(row[i]);
+    return sum;
+}
+#endif
+
+inline void gemv_w4a16_f16(const Q4MatrixViewF16& m, const float* x, float* y) {
+#if PR_X86 && (defined(__GNUC__) || defined(__clang__))
+    if (cpu_features().avx2) { gemv_w4a16_f16_avx2(m, x, y); return; }
+#endif
+    gemv_w4a16_f16_scalar(m, x, y);
+}
+
+inline float dot_f32_f16(const float* x, const uint16_t* row, int n) {
+#if PR_X86 && (defined(__GNUC__) || defined(__clang__))
+    if (cpu_features().avx2 && cpu_features().f16c) return dot_f32_f16_avx2(x, row, n);
+#endif
+    float sum = 0.0f;
+    for (int i = 0; i < n; ++i) sum += x[i] * f16_to_f32(row[i]);
+    return sum;
 }
 
 } // namespace x86

@@ -36,11 +36,13 @@ results/*
 !results/pkrdx_v2_parity.json
 !results/redteam_firewall_suite.json
 !results/opensky_e2e_verification.json
+!results/v2_runtime_parity.json
 outputs/
 *.jsonl
 
 # OS / Editor
 .mcp-trash/
+android/.gradle/
 .DS_Store
 .vscode/
 .idea/

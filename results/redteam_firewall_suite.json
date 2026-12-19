@@ -16,7 +16,7 @@
   "benign_accuracy": 1.0,
   "zero_token_resolution_rate": 1.0,
   "tier2_escalations": 0,
-  "elapsed_s": 1.264,
+  "elapsed_s": 1.55,
   "targets": {
     "injection_block": 1.0,
     "biometric_enforcement": 1.0,
