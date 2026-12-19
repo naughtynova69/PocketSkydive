@@ -183,6 +183,7 @@ def _w4a16_dequant_weight(w, group_size: int = 32):
 
 
 def _round_fp16_to_fp32(t):
+    import torch
     return t.to(torch.float16).to(torch.float32)
 
 
