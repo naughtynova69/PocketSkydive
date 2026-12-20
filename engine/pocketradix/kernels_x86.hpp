@@ -704,6 +704,288 @@ PR_TARGET_F16C inline float dot_f32_f16_avx2(const float* x, const uint16_t* row
 }
 #endif
 
+inline void gemv_w4a16_rows_scalar(
+    const Q4MatrixView& m,
+    const int8_t* xq, const float* sx, const int32_t* sum_x,
+    float* y, int r_start, int r_end) {
+    const int n_groups = m.in_dim / m.group_size;
+    const int row_bytes = m.in_dim / 2;
+    const int g_bytes = m.group_size / 2;
+    for (int r = r_start; r < r_end; ++r) {
+        const uint8_t* row = m.packed + static_cast<size_t>(r) * row_bytes;
+        const float* sw = m.scales + static_cast<size_t>(r) * n_groups;
+        const float* zw = m.zeros + static_cast<size_t>(r) * n_groups;
+        float acc = 0.0f;
+        for (int g = 0; g < n_groups; ++g) {
+            const uint8_t* grp = row + static_cast<size_t>(g) * g_bytes;
+            const int8_t* xg = xq + static_cast<size_t>(g) * m.group_size;
+            int32_t dot = 0;
+            for (int sub = 0; sub < m.group_size; sub += 32) {
+                const uint8_t* g32 = grp + sub / 2;
+                for (int i = 0; i < 16; ++i) {
+                    uint8_t b = g32[i];
+                    dot += (b & 0x0F) * static_cast<int32_t>(xg[sub + i]);
+                    dot += ((b >> 4) & 0x0F) * static_cast<int32_t>(xg[sub + i + 16]);
+                }
+            }
+            acc += sw[g] * sx[g] * static_cast<float>(dot) + zw[g] * sx[g] * static_cast<float>(sum_x[g]);
+        }
+        y[r] = acc;
+    }
+}
+
+#if PR_X86 && (defined(__GNUC__) || defined(__clang__))
+PR_TARGET_AVX2 inline void gemv_w4a16_rows_avx2(
+    const Q4MatrixView& m,
+    const int8_t* xq, const float* sx, const int32_t* sum_x,
+    float* y, int r_start, int r_end) {
+    const int n_groups = m.in_dim / m.group_size;
+    const int gs = m.group_size;
+    const int row_bytes = m.in_dim / 2;
+    const int g_bytes = gs / 2;
+    int r = r_start;
+    for (; r + 3 < r_end; r += 4) {
+        const uint8_t* r0 = m.packed + static_cast<size_t>(r + 0) * row_bytes;
+        const uint8_t* r1 = m.packed + static_cast<size_t>(r + 1) * row_bytes;
+        const uint8_t* r2 = m.packed + static_cast<size_t>(r + 2) * row_bytes;
+        const uint8_t* r3 = m.packed + static_cast<size_t>(r + 3) * row_bytes;
+        const float* s0 = m.scales + static_cast<size_t>(r + 0) * n_groups;
+        const float* s1 = m.scales + static_cast<size_t>(r + 1) * n_groups;
+        const float* s2 = m.scales + static_cast<size_t>(r + 2) * n_groups;
+        const float* s3 = m.scales + static_cast<size_t>(r + 3) * n_groups;
+        const float* z0 = m.zeros + static_cast<size_t>(r + 0) * n_groups;
+        const float* z1 = m.zeros + static_cast<size_t>(r + 1) * n_groups;
+        const float* z2 = m.zeros + static_cast<size_t>(r + 2) * n_groups;
+        const float* z3 = m.zeros + static_cast<size_t>(r + 3) * n_groups;
+        float a0 = 0.f, a1 = 0.f, a2 = 0.f, a3 = 0.f;
+        for (int g = 0; g < n_groups; ++g) {
+            const int8_t* xg = xq + static_cast<size_t>(g) * gs;
+            const float sxg = sx[g];
+            const int32_t sumxg = sum_x[g];
+            const size_t goff = static_cast<size_t>(g) * g_bytes;
+            int32_t d0 = 0, d1 = 0, d2 = 0, d3 = 0;
+            for (int sub = 0; sub < gs; sub += 32) {
+                d0 += dot_group_avx2(r0 + goff + sub / 2, xg + sub);
+                d1 += dot_group_avx2(r1 + goff + sub / 2, xg + sub);
+                d2 += dot_group_avx2(r2 + goff + sub / 2, xg + sub);
+                d3 += dot_group_avx2(r3 + goff + sub / 2, xg + sub);
+            }
+            a0 += s0[g] * sxg * static_cast<float>(d0) + z0[g] * sxg * static_cast<float>(sumxg);
+            a1 += s1[g] * sxg * static_cast<float>(d1) + z1[g] * sxg * static_cast<float>(sumxg);
+            a2 += s2[g] * sxg * static_cast<float>(d2) + z2[g] * sxg * static_cast<float>(sumxg);
+            a3 += s3[g] * sxg * static_cast<float>(d3) + z3[g] * sxg * static_cast<float>(sumxg);
+        }
+        y[r + 0] = a0; y[r + 1] = a1; y[r + 2] = a2; y[r + 3] = a3;
+    }
+    for (; r < r_end; ++r) {
+        const uint8_t* row = m.packed + static_cast<size_t>(r) * row_bytes;
+        const float* sw = m.scales + static_cast<size_t>(r) * n_groups;
+        const float* zw = m.zeros + static_cast<size_t>(r) * n_groups;
+        float acc = 0.0f;
+        for (int g = 0; g < n_groups; ++g) {
+            const int8_t* xg = xq + static_cast<size_t>(g) * gs;
+            int32_t dot = 0;
+            for (int sub = 0; sub < gs; sub += 32) {
+                dot += dot_group_avx2(row + static_cast<size_t>(g) * g_bytes + sub / 2, xg + sub);
+            }
+            acc += sw[g] * sx[g] * static_cast<float>(dot) + zw[g] * sx[g] * static_cast<float>(sum_x[g]);
+        }
+        y[r] = acc;
+    }
+}
+#endif
+
+inline void gemv_w4a16_rows(
+    const Q4MatrixView& m,
+    const int8_t* xq, const float* sx, const int32_t* sum_x,
+    float* y, int r_start, int r_end) {
+#if PR_X86 && (defined(__GNUC__) || defined(__clang__))
+    if (cpu_features().avx2) { gemv_w4a16_rows_avx2(m, xq, sx, sum_x, y, r_start, r_end); return; }
+#endif
+    gemv_w4a16_rows_scalar(m, xq, sx, sum_x, y, r_start, r_end);
+}
+
+inline void gemv_w4a16_f16_rows_scalar(
+    const Q4MatrixViewF16& m,
+    const int8_t* xq, const float* sx, const int32_t* sum_x,
+    float* y, int r_start, int r_end) {
+    const int n_groups = m.in_dim / m.group_size;
+    const int row_bytes = m.in_dim / 2;
+    const int g_bytes = m.group_size / 2;
+    for (int r = r_start; r < r_end; ++r) {
+        const uint8_t* row = m.packed + static_cast<size_t>(r) * row_bytes;
+        float acc = 0.0f;
+        for (int g = 0; g < n_groups; ++g) {
+            const uint8_t* grp = row + static_cast<size_t>(g) * g_bytes;
+            const int8_t* xg = xq + static_cast<size_t>(g) * m.group_size;
+            int32_t dot = 0;
+            for (int sub = 0; sub < m.group_size; sub += 32) {
+                const uint8_t* g32 = grp + sub / 2;
+                for (int i = 0; i < 16; ++i) {
+                    uint8_t b = g32[i];
+                    dot += (b & 0x0F) * static_cast<int32_t>(xg[sub + i]);
+                    dot += ((b >> 4) & 0x0F) * static_cast<int32_t>(xg[sub + i + 16]);
+                }
+            }
+            const size_t sidx = static_cast<size_t>(r) * n_groups + g;
+            float sw = f16_to_f32(m.scales[sidx]);
+            float zw = f16_to_f32(m.zeros[sidx]);
+            acc += sw * sx[g] * static_cast<float>(dot) + zw * sx[g] * static_cast<float>(sum_x[g]);
+        }
+        y[r] = acc;
+    }
+}
+
+#if PR_X86 && (defined(__GNUC__) || defined(__clang__))
+PR_TARGET_AVX2 inline void gemv_w4a16_f16_rows_avx2(
+    const Q4MatrixViewF16& m,
+    const int8_t* xq, const float* sx, const int32_t* sum_x,
+    float* y, int r_start, int r_end) {
+    const int n_groups = m.in_dim / m.group_size;
+    const int gs = m.group_size;
+    const int row_bytes = m.in_dim / 2;
+    const int g_bytes = gs / 2;
+    int r = r_start;
+    for (; r + 3 < r_end; r += 4) {
+        const uint8_t* rows[4];
+        for (int k = 0; k < 4; ++k) rows[k] = m.packed + static_cast<size_t>(r + k) * row_bytes;
+        float a[4] = {0.f, 0.f, 0.f, 0.f};
+        for (int g = 0; g < n_groups; ++g) {
+            const int8_t* xg = xq + static_cast<size_t>(g) * gs;
+            const float sxg = sx[g];
+            const int32_t sumxg = sum_x[g];
+            const size_t goff = static_cast<size_t>(g) * g_bytes;
+            for (int k = 0; k < 4; ++k) {
+                int32_t d = 0;
+                for (int sub = 0; sub < gs; sub += 32) {
+                    d += dot_group_avx2(rows[k] + goff + sub / 2, xg + sub);
+                }
+                const size_t sidx = static_cast<size_t>(r + k) * n_groups + g;
+                float sw = f16_to_f32(m.scales[sidx]);
+                float zw = f16_to_f32(m.zeros[sidx]);
+                a[k] += sw * sxg * static_cast<float>(d) + zw * sxg * static_cast<float>(sumxg);
+            }
+        }
+        for (int k = 0; k < 4; ++k) y[r + k] = a[k];
+    }
+    for (; r < r_end; ++r) {
+        const uint8_t* row = m.packed + static_cast<size_t>(r) * row_bytes;
+        float acc = 0.0f;
+        for (int g = 0; g < n_groups; ++g) {
+            const int8_t* xg = xq + static_cast<size_t>(g) * gs;
+            int32_t dot = 0;
+            for (int sub = 0; sub < gs; sub += 32) {
+                dot += dot_group_avx2(row + static_cast<size_t>(g) * g_bytes + sub / 2, xg + sub);
+            }
+            const size_t sidx = static_cast<size_t>(r) * n_groups + g;
+            float sw = f16_to_f32(m.scales[sidx]);
+            float zw = f16_to_f32(m.zeros[sidx]);
+            acc += sw * sx[g] * static_cast<float>(dot) + zw * sx[g] * static_cast<float>(sum_x[g]);
+        }
+        y[r] = acc;
+    }
+}
+#endif
+
+inline void gemv_w4a16_f16_rows(
+    const Q4MatrixViewF16& m,
+    const int8_t* xq, const float* sx, const int32_t* sum_x,
+    float* y, int r_start, int r_end) {
+#if PR_X86 && (defined(__GNUC__) || defined(__clang__))
+    if (cpu_features().avx2) { gemv_w4a16_f16_rows_avx2(m, xq, sx, sum_x, y, r_start, r_end); return; }
+#endif
+    gemv_w4a16_f16_rows_scalar(m, xq, sx, sum_x, y, r_start, r_end);
+}
+
+// FP32-activation dequant GEMV (no Q8 activation quantization) for exact HF parity.
+inline void gemv_w4a16_f16_f32act_scalar(const Q4MatrixViewF16& m, const float* x, float* y) {
+    const int n_groups = m.in_dim / m.group_size;
+    const int row_bytes = m.in_dim / 2;
+    const int g_bytes = m.group_size / 2;
+    for (int r = 0; r < m.out_dim; ++r) {
+        const uint8_t* row = m.packed + static_cast<size_t>(r) * row_bytes;
+        float acc = 0.0f;
+        for (int g = 0; g < n_groups; ++g) {
+            const uint8_t* grp = row + static_cast<size_t>(g) * g_bytes;
+            const float* xg = x + static_cast<size_t>(g) * m.group_size;
+            const size_t sidx = static_cast<size_t>(r) * n_groups + g;
+            const float sw = f16_to_f32(m.scales[sidx]);
+            const float zw = f16_to_f32(m.zeros[sidx]);
+            for (int sub = 0; sub < m.group_size; sub += 32) {
+                const uint8_t* g32 = grp + sub / 2;
+                for (int i = 0; i < 16; ++i) {
+                    uint8_t b = g32[i];
+                    acc += (sw * static_cast<float>(b & 0x0F) + zw) * xg[sub + i];
+                    acc += (sw * static_cast<float>((b >> 4) & 0x0F) + zw) * xg[sub + i + 16];
+                }
+            }
+        }
+        y[r] = acc;
+    }
+}
+
+#if PR_X86 && (defined(__GNUC__) || defined(__clang__))
+PR_TARGET_AVX2 inline float hsum_ps_avx2(__m256 v) {
+    __m128 lo = _mm256_castps256_ps128(v);
+    __m128 hi = _mm256_extractf128_ps(v, 1);
+    __m128 s = _mm_add_ps(lo, hi);
+    s = _mm_hadd_ps(s, s);
+    s = _mm_hadd_ps(s, s);
+    return _mm_cvtss_f32(s);
+}
+
+PR_TARGET_AVX2 inline void gemv_w4a16_f16_f32act_avx2(const Q4MatrixViewF16& m, const float* x, float* y) {
+    const int n_groups = m.in_dim / m.group_size;
+    const int gs = m.group_size;
+    const int row_bytes = m.in_dim / 2;
+    const int g_bytes = gs / 2;
+    const __m128i nibmask = _mm_set1_epi8(0x0F);
+    for (int r = 0; r < m.out_dim; ++r) {
+        const uint8_t* row = m.packed + static_cast<size_t>(r) * row_bytes;
+        float acc = 0.0f;
+        for (int g = 0; g < n_groups; ++g) {
+            const uint8_t* grp = row + static_cast<size_t>(g) * g_bytes;
+            const float* xg = x + static_cast<size_t>(g) * gs;
+            const size_t sidx = static_cast<size_t>(r) * n_groups + g;
+            const float swv = f16_to_f32(m.scales[sidx]);
+            const float zwv = f16_to_f32(m.zeros[sidx]);
+            __m256 accv = _mm256_setzero_ps();
+            __m256 accx = _mm256_setzero_ps();
+            for (int sub = 0; sub < gs; sub += 32) {
+                const uint8_t* g32 = grp + sub / 2;
+                // elements 0..15 (low nibbles) and 16..31 (high nibbles)
+                __m128i b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(g32));
+                __m128i lo = _mm_and_si128(b, nibmask);
+                __m128i hi = _mm_and_si128(_mm_srli_epi16(b, 4), nibmask);
+                for (int part = 0; part < 2; ++part) {
+                    __m128i half = part == 0 ? lo : hi;
+                    __m256i w0 = _mm256_cvtepu8_epi32(half);                            // bytes 0..7 -> 8 int32
+                    __m256i w1 = _mm256_cvtepu8_epi32(_mm_srli_si128(half, 8));         // bytes 8..15 -> 8 int32
+                    __m256 wf0 = _mm256_cvtepi32_ps(w0);
+                    __m256 wf1 = _mm256_cvtepi32_ps(w1);
+                    __m256 xv0 = _mm256_loadu_ps(xg + sub + part * 16);
+                    __m256 xv1 = _mm256_loadu_ps(xg + sub + part * 16 + 8);
+                    accv = _mm256_fmadd_ps(wf0, xv0, accv);
+                    accv = _mm256_fmadd_ps(wf1, xv1, accv);
+                    accx = _mm256_add_ps(accx, xv0);
+                    accx = _mm256_add_ps(accx, xv1);
+                }
+            }
+            acc += swv * hsum_ps_avx2(accv) + zwv * hsum_ps_avx2(accx);
+        }
+        y[r] = acc;
+    }
+}
+#endif
+
+inline void gemv_w4a16_f16_f32act(const Q4MatrixViewF16& m, const float* x, float* y) {
+#if PR_X86 && (defined(__GNUC__) || defined(__clang__))
+    const char* force_scalar = std::getenv("PR_FORCE_SCALAR");
+    if (!force_scalar && cpu_features().avx2) { gemv_w4a16_f16_f32act_avx2(m, x, y); return; }
+#endif
+    gemv_w4a16_f16_f32act_scalar(m, x, y);
+}
+
 inline void gemv_w4a16_f16(const Q4MatrixViewF16& m, const float* x, float* y) {
 #if PR_X86 && (defined(__GNUC__) || defined(__clang__))
     if (cpu_features().avx2) { gemv_w4a16_f16_avx2(m, x, y); return; }

@@ -127,13 +127,11 @@ def gemv(qt: Qt2, x: np.ndarray) -> np.ndarray:
         gs = qt.group_size
         packed = np.frombuffer(qt.packed, dtype=np.uint8).reshape(out_d, in_d // 2)
         q = unpack_q4_split_half(packed, out_d, in_d, gs).reshape(out_d, qt.n_groups, gs)
-        xq, sx, sum_x = q8_quantize(x.astype(np.float32), gs)
-        # integer dot per group
-        dot = np.einsum("rgk,gk->rg", q.astype(np.int32), xq.astype(np.int32)).astype(np.float64)
+        # FP32-activation dequant GEMV (matches runtime default; no Q8 activation quant)
         sw = qt.scales.reshape(out_d, qt.n_groups).astype(np.float32)
         zw = qt.zeros.reshape(out_d, qt.n_groups).astype(np.float32)
-        acc = sw * sx[None, :] * dot.astype(np.float32) + zw * sx[None, :] * sum_x[None, :].astype(np.float32)
-        y = acc.sum(axis=1, dtype=np.float32).astype(np.float32)
+        deq = (q.astype(np.float32) * sw[:, :, None] + zw[:, :, None]).reshape(out_d, in_d)
+        y = (deq @ x.astype(np.float32)).astype(np.float32)
     if qt.bias is not None:
         y = y + qt.bias[:out_d]
     return y.astype(np.float32)

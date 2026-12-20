@@ -9,8 +9,12 @@
 #include "pkrdx_v2.hpp"
 #include "mmap_win32.hpp"
 #include "kernels_x86.hpp"
+#include "kernels_arm64.hpp"
+#include "thread_pool.hpp"
 #include "scratch_arena.hpp"
 #include "bpe_tokenizer.hpp"
+#include "gui_jepa_native.hpp"
+#include "pocketradix_engine.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -76,6 +80,59 @@ public:
             tokenizer_.load_binary(base + tok_off, static_cast<size_t>(tok_size));
         }
 
+        // Parse optional XGrammar-2 precomputed allowed-token bitmasks
+        xgrammar_states_.clear();
+        xgrammar_mask_bytes_ = 0;
+        uint64_t xg_off = hdr_.section_offsets[v2::SEC_XGRAMMAR];
+        uint64_t xg_size = v2::section_size(hdr_, v2::SEC_XGRAMMAR, fsz);
+        if (xg_off != 0 && xg_size >= 8u) {
+            uint32_t n_states = 0, m_bytes = 0;
+            std::memcpy(&n_states, base + xg_off, 4);
+            std::memcpy(&m_bytes, base + xg_off + 4, 4);
+            if (n_states > 0 && n_states <= 64 && m_bytes > 0 &&
+                8u + static_cast<uint64_t>(n_states) * m_bytes <= xg_size) {
+                xgrammar_mask_bytes_ = static_cast<size_t>(m_bytes);
+                xgrammar_states_.resize(n_states);
+                const uint8_t* ptr = base + xg_off + 8u;
+                for (uint32_t s = 0; s < n_states; ++s) {
+                    xgrammar_states_[s].assign(ptr + static_cast<size_t>(s) * m_bytes,
+                                               ptr + static_cast<size_t>(s + 1) * m_bytes);
+                }
+            }
+        }
+
+        // Parse optional INT8 Neural GUI-JEPA section
+        jepa_ = Int8GuiJepaPolicy{};
+        uint64_t gj_off = hdr_.section_offsets[v2::SEC_GUI_JEPA];
+        uint64_t gj_size = v2::section_size(hdr_, v2::SEC_GUI_JEPA, fsz);
+        if (gj_off != 0 && gj_size > 0) {
+            jepa_.deserialize(base + gj_off, static_cast<size_t>(gj_size));
+        }
+
+        // Parse optional RQ2 steering subspace tables: tau[L][4], layer_gain[L][4], U[L][k][d] FP16
+        has_steering_ = false;
+        steer_tau_ptr_ = nullptr;
+        steer_gain_ptr_ = nullptr;
+        steer_u_ptr_ = nullptr;
+        steer_rank_ = static_cast<int>(hdr_.steering_rank);
+        if (steer_rank_ > 4) steer_rank_ = 4;
+        uint64_t st_off = hdr_.section_offsets[v2::SEC_STEERING];
+        uint64_t st_size = v2::section_size(hdr_, v2::SEC_STEERING, fsz);
+        if (st_off != 0 && steer_rank_ > 0) {
+            const uint64_t meta_bytes = static_cast<uint64_t>(hdr_.num_layers) * 4u * sizeof(float);
+            const uint64_t u_bytes = static_cast<uint64_t>(hdr_.num_layers) *
+                                     static_cast<uint64_t>(steer_rank_) *
+                                     static_cast<uint64_t>(hdr_.hidden_dim) * sizeof(uint16_t);
+            if (st_size >= 2u * meta_bytes + u_bytes) {
+                steer_tau_ptr_ = reinterpret_cast<const float*>(base + st_off);
+                steer_gain_ptr_ = reinterpret_cast<const float*>(base + st_off + meta_bytes);
+                steer_u_ptr_ = reinterpret_cast<const uint16_t*>(base + st_off + 2u * meta_bytes);
+                has_steering_ = true;
+            }
+        }
+        peak_steer_layer_ = (hdr_.num_layers > 24) ? 24 : (static_cast<int>(hdr_.num_layers) - 1);
+        for (int j = 0; j < 4; ++j) layer24_proj_[j] = 0.0f;
+
         tied_lm_head_ = (hdr_.flags & v2::FLAG_TIED_LM_HEAD) != 0;
         lm_head_.valid = false;
         if (!tied_lm_head_) {
@@ -139,6 +196,7 @@ public:
             if (L.type == 0) {
                 L.k_cache.assign(static_cast<size_t>(cap) * kv_dim, 0.0f);
                 L.v_cache.assign(static_cast<size_t>(cap) * kv_dim, 0.0f);
+                L.kv_kivi = PerChannelKeyFwhtValueCache(n_kvh, hd, 64, 4, true);
             } else {
                 L.delta_state.assign(static_cast<size_t>(n_kvh) * hd * hd, 0.0f);
             }
@@ -161,16 +219,78 @@ public:
     int vocab_size() const { return static_cast<int>(hdr_.vocab_size); }
     const BPETokenizer& tokenizer() const { return tokenizer_; }
 
+    // Q8_0 activation quantization is faster but introduces ~1e-2 GEMV error that can
+    // flip greedy tokens vs the HF FP32-activation reference. Default: off (exact path).
+    void set_q8_activations(bool enabled) { q8_activations_ = enabled; }
+    bool q8_activations() const { return q8_activations_; }
+    const Int8GuiJepaPolicy& jepa() const { return jepa_; }
+    bool has_steering() const { return has_steering_; }
+    const float* last_layer24_proj() const { return layer24_proj_; }
+    int num_threads() const { return pool_.num_threads(); }
+    void set_num_threads(int n) { pool_.set_num_threads(n); }
+    bool use_kivi_kv() const { return use_kivi_kv_; }
+    void set_use_kivi_kv(bool enabled) {
+        if (use_kivi_kv_ != enabled) {
+            use_kivi_kv_ = enabled;
+            reset_state();
+        }
+    }
+
+    void set_steering(const float alpha[4], const uint8_t modes[4]) {
+        steer_active_ = false;
+        for (int j = 0; j < 4; ++j) {
+            steer_alpha_[j] = alpha ? alpha[j] : 0.0f;
+            steer_mode_[j] = modes ? modes[j] : 0u;
+            if (steer_alpha_[j] != 0.0f && steer_mode_[j] != 0u) steer_active_ = true;
+        }
+    }
+
+    int xgrammar_num_states() const { return static_cast<int>(xgrammar_states_.size()); }
+    const std::vector<uint8_t>* xgrammar_state_mask(int state) const {
+        if (state < 0 || static_cast<size_t>(state) >= xgrammar_states_.size()) return nullptr;
+        return &xgrammar_states_[static_cast<size_t>(state)];
+    }
+    bool xgrammar_allows(int state, int tok_id) const {
+        if (tok_id < 0 || state < 0 || static_cast<size_t>(state) >= xgrammar_states_.size()) return false;
+        const auto& m = xgrammar_states_[static_cast<size_t>(state)];
+        const size_t bi = static_cast<size_t>(tok_id >> 3);
+        if (bi >= m.size()) return false;
+        return (m[bi] & (1u << (tok_id & 7))) != 0;
+    }
+
+    // Theorem 5: volatile zeroization across all KV caches & DeltaNet states
+    int scrub_kv_volatile() {
+        int scrubbed = 0;
+        auto zero_vec = [](std::vector<float>& v) {
+            if (v.empty()) return false;
+            volatile uint8_t* p = reinterpret_cast<volatile uint8_t*>(v.data());
+            const size_t nbytes = v.size() * sizeof(float);
+            for (size_t i = 0; i < nbytes; ++i) p[i] = 0u;
+            return true;
+        };
+        for (auto& L : layers_) {
+            if (zero_vec(L.k_cache)) ++scrubbed;
+            if (zero_vec(L.v_cache)) ++scrubbed;
+            if (zero_vec(L.delta_state)) ++scrubbed;
+            L.kv_kivi.reset();
+            L.cached_len = 0;
+        }
+        for (int j = 0; j < 4; ++j) layer24_proj_[j] = 0.0f;
+        return scrubbed;
+    }
+
     void reset_state() {
         for (auto& L : layers_) {
             L.cached_len = 0;
             if (L.type == 0) {
                 std::fill(L.k_cache.begin(), L.k_cache.end(), 0.0f);
                 std::fill(L.v_cache.begin(), L.v_cache.end(), 0.0f);
+                L.kv_kivi.reset();
             } else {
                 std::fill(L.delta_state.begin(), L.delta_state.end(), 0.0f);
             }
         }
+        for (int j = 0; j < 4; ++j) layer24_proj_[j] = 0.0f;
     }
 
     std::vector<float> forward_token(int token_id, int pos) {
@@ -184,30 +304,51 @@ public:
         const uint16_t* emb_row = embed_ + static_cast<size_t>(token_id) * d;
         for (int i = 0; i < d; ++i) x[i] = x86::f16_to_f32(emb_row[i]);
 
-        for (size_t l = 0; l < layers_.size(); ++l) {
+        // Keep normalized buffer outside layer loop to support single-pass steering+RMSNorm
+        float* x_norm = arena_.alloc_array<float>(d, false);
+        float* attn_out = arena_.alloc_array<float>(d, false);
+        float* x_norm2 = arena_.alloc_array<float>(d, false);
+        float* ffn_out = arena_.alloc_array<float>(d, false);
+
+        const size_t n_layers = layers_.size();
+        for (size_t l = 0; l < n_layers; ++l) {
+            const size_t layer_mark = arena_.used();
             Layer& L = layers_[l];
-            float* x_norm = arena_.alloc_array<float>(d, false);
-            rmsnorm(x, L.input_ln.data(), d, hdr_.rms_norm_eps, x_norm);
-            float* attn_out = arena_.alloc_array<float>(d, false);
+            if (l == 0 || !steer_active_ || !has_steering_) {
+                rmsnorm(x, L.input_ln.data(), d, hdr_.rms_norm_eps, x_norm);
+            }
             if (L.type == 0) run_gqa(L, x_norm, pos, attn_out);
             else run_deltanet(L, x_norm, attn_out);
             for (int i = 0; i < d; ++i) x[i] += attn_out[i];
 
-            float* x_norm2 = arena_.alloc_array<float>(d, false);
             rmsnorm(x, L.post_attn_ln.data(), d, hdr_.rms_norm_eps, x_norm2);
-            float* ffn_out = arena_.alloc_array<float>(d, false);
             run_ffn(L, x_norm2, ffn_out);
-            for (int i = 0; i < d; ++i) x[i] += ffn_out[i];
+            if (steer_active_ && has_steering_) {
+                const float* next_gamma = (l + 1 < n_layers)
+                    ? layers_[l + 1].input_ln.data()
+                    : final_norm_.data();
+                fused_steer_rmsnorm(static_cast<int>(l), x, ffn_out, next_gamma, d, hdr_.rms_norm_eps, x, x_norm);
+            } else {
+                for (int i = 0; i < d; ++i) x[i] += ffn_out[i];
+            }
+            arena_.rewind(layer_mark);
         }
 
-        float* h = arena_.alloc_array<float>(d, false);
-        rmsnorm(x, final_norm_.data(), d, hdr_.rms_norm_eps, h);
+        float* h = x_norm;
+        if (!steer_active_ || !has_steering_) {
+            h = arena_.alloc_array<float>(d, false);
+            rmsnorm(x, final_norm_.data(), d, hdr_.rms_norm_eps, h);
+        }
         std::vector<float> logits(static_cast<size_t>(hdr_.vocab_size), 0.0f);
         if (tied_lm_head_) {
             const int V = static_cast<int>(hdr_.vocab_size);
-            for (int v = 0; v < V; ++v) {
-                logits[v] = dot_f16_row(h, embed_ + static_cast<size_t>(v) * d, d);
-            }
+            float* logits_ptr = logits.data();
+            const uint16_t* emb_base = embed_;
+            pool_.parallel_rows(V, [&](int r0, int r1) {
+                for (int v = r0; v < r1; ++v) {
+                    logits_ptr[v] = dot_f16_row(h, emb_base + static_cast<size_t>(v) * d, d);
+                }
+            });
         } else {
             gemv_qt2(lm_head_, h, logits.data());
         }
@@ -224,13 +365,16 @@ private:
         Qt2Tensor router;
         std::vector<Qt2Tensor> gate, up, down;
         std::vector<float> k_cache, v_cache;
+        PerChannelKeyFwhtValueCache kv_kivi;
         std::vector<float> delta_state;
         int kv_cap = 0;
         int cached_len = 0;
     };
 
     static float dot_f16_row(const float* x, const uint16_t* row, int n) {
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#if defined(__ARM_NEON) || defined(__aarch64__)
+        return arm64::dot_f32_f16(x, row, n);
+#elif defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
         return x86::dot_f32_f16(x, row, n);
 #else
         float s = 0.0f;
@@ -287,6 +431,50 @@ private:
         return t;
     }
 
+    // Single-pass Rank-k orthonormal steering + Residual-Add + RMSNorm + telemetry:
+    //   ||h'||^2 = ||h||^2 + sum_j (2 * c_j * p_j + c_j^2)
+    void fused_steer_rmsnorm(int layer_idx, const float* x, const float* dx,
+                             const float* gamma, int d, float eps,
+                             float* h_out, float* norm_out) {
+        const int k = steer_rank_;
+        const uint16_t* u_layer = steer_u_ptr_ + static_cast<size_t>(layer_idx) * k * d;
+        const float* tau_l = steer_tau_ptr_ + static_cast<size_t>(layer_idx) * 4;
+        const float* gain_l = steer_gain_ptr_ + static_cast<size_t>(layer_idx) * 4;
+
+        float norm_sq_h = 0.0f;
+        float p[4] = {0.f, 0.f, 0.f, 0.f};
+        for (int i = 0; i < d; ++i) {
+            float hi = x[i] + (dx ? dx[i] : 0.0f);
+            h_out[i] = hi;
+            norm_sq_h += hi * hi;
+            for (int j = 0; j < k; ++j) {
+                p[j] += hi * x86::f16_to_f32(u_layer[static_cast<size_t>(j) * d + i]);
+            }
+        }
+        if (layer_idx == peak_steer_layer_) {
+            for (int j = 0; j < 4; ++j) layer24_proj_[j] = (j < k) ? p[j] : 0.0f;
+        }
+        float c[4] = {0.f, 0.f, 0.f, 0.f};
+        float norm_sq_hp = norm_sq_h;
+        for (int j = 0; j < k; ++j) {
+            const float eff_a = steer_alpha_[j] * gain_l[j];
+            const uint8_t m = steer_mode_[j];
+            if (m == 1) c[j] = (p[j] > tau_l[j]) ? (-eff_a * p[j]) : 0.0f;
+            else if (m == 2) c[j] = eff_a;
+            else if (m == 3) c[j] = (p[j] < tau_l[j]) ? eff_a : 0.0f;
+            norm_sq_hp += 2.0f * c[j] * p[j] + c[j] * c[j];
+        }
+        const float inv_rms = 1.0f / std::sqrt(std::max(0.0f, norm_sq_hp) / static_cast<float>(d) + eps);
+        for (int i = 0; i < d; ++i) {
+            float hp = h_out[i];
+            for (int j = 0; j < k; ++j) {
+                if (c[j] != 0.0f) hp += c[j] * x86::f16_to_f32(u_layer[static_cast<size_t>(j) * d + i]);
+            }
+            h_out[i] = hp;
+            norm_out[i] = hp * inv_rms * gamma[i];
+        }
+    }
+
     void rmsnorm(const float* x, const float* gamma, int d, float eps, float* out) const {
         float ss = 0.0f;
         for (int i = 0; i < d; ++i) ss += x[i] * x[i];
@@ -299,39 +487,65 @@ private:
         for (int i = 0; i < n; ++i) y[i] += bias[static_cast<size_t>(i)];
     }
 
-    void gemv_qt2(const Qt2Tensor& t, const float* x, float* y) const {
+    void gemv_qt2(const Qt2Tensor& t, const float* x, float* y) {
         const int out_d = t.out_dim, in_d = t.in_dim;
         if (t.layout == 0) {
             const float* w = reinterpret_cast<const float*>(t.packed);
-            for (int r = 0; r < out_d; ++r) {
-                const float* row = w + static_cast<size_t>(r) * in_d;
-                float acc = 0.0f;
-                int i = 0;
-                for (; i + 4 <= in_d; i += 4) {
-                    acc += row[i] * x[i] + row[i + 1] * x[i + 1] + row[i + 2] * x[i + 2] + row[i + 3] * x[i + 3];
+            pool_.parallel_rows(out_d, [&](int r0, int r1) {
+                for (int r = r0; r < r1; ++r) {
+                    const float* row = w + static_cast<size_t>(r) * in_d;
+                    float acc = 0.0f;
+                    int i = 0;
+                    for (; i + 4 <= in_d; i += 4) {
+                        acc += row[i] * x[i] + row[i + 1] * x[i + 1] + row[i + 2] * x[i + 2] + row[i + 3] * x[i + 3];
+                    }
+                    for (; i < in_d; ++i) acc += row[i] * x[i];
+                    y[r] = acc;
                 }
-                for (; i < in_d; ++i) acc += row[i] * x[i];
-                y[r] = acc;
-            }
+            });
         } else if (t.layout == 5) {
-            int8_t lut[256][4];
-            x86::build_ternary_lut(lut);
+            static int8_t lut[256][4];
+            static bool lut_init = false;
+            if (!lut_init) { x86::build_ternary_lut(lut); lut_init = true; }
             const int G = in_d / 4;
-            for (int r = 0; r < out_d; ++r) {
-                const uint8_t* row = t.packed + static_cast<size_t>(r) * G;
-                float acc = 0.0f;
-                for (int g = 0; g < G; ++g) {
-                    const int8_t* tr = lut[row[g]];
-                    acc += tr[0] * x[4 * g] + tr[1] * x[4 * g + 1] + tr[2] * x[4 * g + 2] + tr[3] * x[4 * g + 3];
+            pool_.parallel_rows(out_d, [&](int r0, int r1) {
+                for (int r = r0; r < r1; ++r) {
+                    const uint8_t* row = t.packed + static_cast<size_t>(r) * G;
+                    float acc = 0.0f;
+                    for (int g = 0; g < G; ++g) {
+                        const int8_t* tr = lut[row[g]];
+                        acc += tr[0] * x[4 * g] + tr[1] * x[4 * g + 1] + tr[2] * x[4 * g + 2] + tr[3] * x[4 * g + 3];
+                    }
+                    float s = t.scales ? x86::f16_to_f32(t.scales[r]) : 1.0f;
+                    y[r] = acc * s;
                 }
-                float s = t.scales ? x86::f16_to_f32(t.scales[r]) : 1.0f;
-                y[r] = acc * s;
-            }
+            });
+        } else if (!q8_activations_) {
+            // FP32-activation dequant GEMV (exact HF-parity path; AVX2 on x86, scalar on ARM)
+            x86::Q4MatrixViewF16 mv{out_d, in_d, t.group_size, t.n_groups, t.packed, t.scales, t.zeros};
+            x86::gemv_w4a16_f16_f32act(mv, x, y);
         } else {
-            x86::Q4MatrixViewF16 mv;
-            mv.out_dim = out_d; mv.in_dim = in_d; mv.group_size = t.group_size; mv.n_groups = t.n_groups;
-            mv.packed = t.packed; mv.scales = t.scales; mv.zeros = t.zeros;
-            x86::gemv_w4a16_f16(mv, x, y);
+            // Optional fast path: quantize activations to Q8_0 once into pre-allocated scratch
+            const int gs = t.group_size;
+            const int n_groups = t.n_groups;
+            const size_t saved = arena_.used();
+            int8_t* xq = arena_.alloc_array<int8_t>(in_d, false);
+            float* sx = arena_.alloc_array<float>(n_groups, false);
+            int32_t* sum_x = arena_.alloc_array<int32_t>(n_groups, false);
+#if defined(__ARM_NEON) || defined(__aarch64__)
+            arm64::quantize_q8_0(x, in_d, gs, xq, sx, sum_x);
+            arm64::Q4MatrixViewF16 mv{out_d, in_d, gs, n_groups, t.packed, t.scales, t.zeros};
+            pool_.parallel_rows(out_d, [&](int r0, int r1) {
+                arm64::gemv_w4a16_f16_rows(mv, xq, sx, sum_x, y, r0, r1);
+            });
+#else
+            x86::quantize_q8_0(x, in_d, gs, xq, sx, sum_x);
+            x86::Q4MatrixViewF16 mv{out_d, in_d, gs, n_groups, t.packed, t.scales, t.zeros};
+            pool_.parallel_rows(out_d, [&](int r0, int r1) {
+                x86::gemv_w4a16_f16_rows(mv, xq, sx, sum_x, y, r0, r1);
+            });
+#endif
+            arena_.rewind(saved);
         }
         if (t.bias) {
             for (int r = 0; r < out_d; ++r) y[r] += x86::f16_to_f32(t.bias[r]);
@@ -374,19 +588,25 @@ private:
         }
         apply_rope(q, n_qh, hd, pos);
         apply_rope(k, n_kvh, hd, pos);
-        if (pos >= L.kv_cap) {
-            int new_cap = L.kv_cap > 0 ? L.kv_cap * 2 : 64;
-            while (new_cap <= pos) new_cap *= 2;
-            L.k_cache.resize(static_cast<size_t>(new_cap) * kv_dim, 0.0f);
-            L.v_cache.resize(static_cast<size_t>(new_cap) * kv_dim, 0.0f);
-            L.kv_cap = new_cap;
+        if (use_kivi_kv_) {
+            L.kv_kivi.append(k, v);
+        } else {
+            if (pos >= L.kv_cap) {
+                int new_cap = L.kv_cap > 0 ? L.kv_cap * 2 : 64;
+                while (new_cap <= pos) new_cap *= 2;
+                L.k_cache.resize(static_cast<size_t>(new_cap) * kv_dim, 0.0f);
+                L.v_cache.resize(static_cast<size_t>(new_cap) * kv_dim, 0.0f);
+                L.kv_cap = new_cap;
+            }
+            std::memcpy(L.k_cache.data() + static_cast<size_t>(pos) * kv_dim, k, sizeof(float) * kv_dim);
+            std::memcpy(L.v_cache.data() + static_cast<size_t>(pos) * kv_dim, v, sizeof(float) * kv_dim);
         }
-        std::memcpy(L.k_cache.data() + static_cast<size_t>(pos) * kv_dim, k, sizeof(float) * kv_dim);
-        std::memcpy(L.v_cache.data() + static_cast<size_t>(pos) * kv_dim, v, sizeof(float) * kv_dim);
         L.cached_len = pos + 1;
 
         float* attn_out = arena_.alloc_array<float>(q_dim, false);
         float* scores = arena_.alloc_array<float>(pos + 1, false);
+        float* k_tmp = use_kivi_kv_ ? arena_.alloc_array<float>(hd, false) : nullptr;
+        float* v_tmp = use_kivi_kv_ ? arena_.alloc_array<float>(hd, false) : nullptr;
         const int gqa_ratio = std::max(1, n_qh / std::max(1, n_kvh));
         const float scale = 1.0f / std::sqrt(static_cast<float>(hd));
         for (int qh = 0; qh < n_qh; ++qh) {
@@ -394,7 +614,13 @@ private:
             const float* q_ptr = q + static_cast<size_t>(qh) * hd;
             float max_s = -1e30f;
             for (int t = 0; t <= pos; ++t) {
-                const float* k_ptr = L.k_cache.data() + (static_cast<size_t>(t) * n_kvh + kvh) * hd;
+                const float* k_ptr = nullptr;
+                if (use_kivi_kv_) {
+                    L.kv_kivi.get_k(t, kvh, k_tmp);
+                    k_ptr = k_tmp;
+                } else {
+                    k_ptr = L.k_cache.data() + (static_cast<size_t>(t) * n_kvh + kvh) * hd;
+                }
                 float dot = 0.0f;
                 for (int i = 0; i < hd; ++i) dot += q_ptr[i] * k_ptr[i];
                 scores[t] = dot * scale;
@@ -406,7 +632,13 @@ private:
             for (int i = 0; i < hd; ++i) o_ptr[i] = 0.0f;
             for (int t = 0; t <= pos; ++t) {
                 float w = scores[t] / sum_e;
-                const float* v_ptr = L.v_cache.data() + (static_cast<size_t>(t) * n_kvh + kvh) * hd;
+                const float* v_ptr = nullptr;
+                if (use_kivi_kv_) {
+                    L.kv_kivi.get_v(t, kvh, v_tmp);
+                    v_ptr = v_tmp;
+                } else {
+                    v_ptr = L.v_cache.data() + (static_cast<size_t>(t) * n_kvh + kvh) * hd;
+                }
                 for (int i = 0; i < hd; ++i) o_ptr[i] += w * v_ptr[i];
             }
         }
@@ -515,6 +747,22 @@ private:
     Qt2Tensor lm_head_;
     std::vector<Layer> layers_;
     BPETokenizer tokenizer_;
+    bool q8_activations_ = false;
+    Int8GuiJepaPolicy jepa_;
+    std::vector<std::vector<uint8_t>> xgrammar_states_;
+    size_t xgrammar_mask_bytes_ = 0;
+    bool has_steering_ = false;
+    bool steer_active_ = false;
+    bool use_kivi_kv_ = false;
+    int steer_rank_ = 0;
+    int peak_steer_layer_ = 0;
+    const float* steer_tau_ptr_ = nullptr;
+    const float* steer_gain_ptr_ = nullptr;
+    const uint16_t* steer_u_ptr_ = nullptr;
+    float steer_alpha_[4] = {0.f, 0.f, 0.f, 0.f};
+    uint8_t steer_mode_[4] = {0, 0, 0, 0};
+    float layer24_proj_[4] = {0.f, 0.f, 0.f, 0.f};
+    ThreadPool pool_;
     ScratchArena arena_{8u * 1024u * 1024u};
 };
 

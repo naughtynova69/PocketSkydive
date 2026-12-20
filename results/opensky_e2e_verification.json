@@ -7,8 +7,8 @@
         "build\\test_simd_parity.exe"
       ],
       "exit_code": 0,
-      "elapsed_s": 0.224,
-      "stdout": "=== OpenSky SIMD & Kernel Parity Gate (Agent 7) ===\n[PASS] GEMV parity: 10/10 cases, worst q8_err=3.576e-007, worst fp32_err=7.464e-003 (backend=AVX2+FMA)\n[PASS] FWHT parity: 25/25, max_err=1.192e-007\n[PASS] Fused steer+RMSNorm parity: max_err=1.192e-007\n[PASS] alpha=0 identity matches plain RMSNorm: max_err=1.192e-007\n[PASS] ScratchArena zero-malloc: 1000 iterations, used=3584 peak=3584 bytes constant\n[PASS] ThreadPool parallel_rows GEMV parity: max_err=0.000e+000 (threads=1, big_cores=12)\n[PASS] ThreadPool parallel_for correctness (n=4096)\n[PASS] Ternary RegLUT scalar sanity\n[INFO] Dispatch: {\"decode_backend\":\"AVX2+FMA\",\"prefill_backend\":\"CPU\",\"vulkan_status\":\"UMA iGPU detected: AMD Radeon (TM) Graphics\",\"probe_ms\":0.000000,\"scalar_probe_ms\":0.000000,\"simd_probe_ms\":0.000000}\nALL SIMD PARITY GATES PASSED!\n",
+      "elapsed_s": 0.26,
+      "stdout": "=== OpenSky SIMD & Kernel Parity Gate (Agent 7) ===\n[PASS] GEMV parity: 10/10 cases, worst q8_err=3.576e-007, worst fp32_err=7.464e-003 (backend=AVX2+FMA)\n[PASS] FWHT parity: 25/25, max_err=1.192e-007\n[PASS] Fused steer+RMSNorm parity: max_err=1.192e-007\n[PASS] alpha=0 identity matches plain RMSNorm: max_err=0.000e+000\n[PASS] ScratchArena zero-malloc: 1000 iterations, used=3584 peak=3584 bytes constant\n[PASS] ThreadPool parallel_rows GEMV parity: max_err=0.000e+000 (threads=4, big_cores=12)\n[PASS] ThreadPool parallel_for correctness (n=4096)\n[PASS] Ternary RegLUT scalar sanity\n[INFO] Dispatch: {\"decode_backend\":\"AVX2+FMA\",\"prefill_backend\":\"CPU\",\"vulkan_status\":\"UMA iGPU detected: AMD Radeon (TM) Graphics\",\"probe_ms\":2.999000,\"scalar_probe_ms\":2.000000,\"simd_probe_ms\":0.999000}\nALL SIMD PARITY GATES PASSED!\n",
       "stderr": "",
       "passed": true
     },
@@ -17,7 +17,7 @@
         "build\\test_pkrdx_v2.exe"
       ],
       "exit_code": 0,
-      "elapsed_s": 0.097,
+      "elapsed_s": 0.088,
       "stdout": "=== OpenSky .pkrdx v2 ABI / Operator Gate (Agent 7) ===\n[PASS] .pkrdx v2 header + split-half repack\n[PASS] OpenSky Protocol v2 JSON helpers\n[PASS] Native C++17 BPE tokenizer\n[PASS] Native INT8 GUI-JEPA policy (blob=5024 bytes, best_score=0.374, H=0.989)\n[PASS] Win32 MapViewOfFile zero-copy loader (16384 bytes)\n[PASS] AsyncNvmeArena 4KiB aligned page I/O\n[PASS] Theorem 5 volatile zeroization (cleared=1, surviving=0)\nALL PKRDX V2 / OPERATOR GATES PASSED!\n",
       "stderr": "",
       "passed": true
@@ -31,8 +31,8 @@
         "build/v2_runtime_logits.json"
       ],
       "exit_code": 0,
-      "elapsed_s": 0.055,
-      "stdout": "[PASS] loaded .pkrdx v2: layers=2 d=64 vocab=64 experts=4 tied_lm_head=true\n[PASS] forward_token(0,0) finite logits (64)\n[PASS] deterministic reset/replay (max_diff=0.000e+000)\n[PASS] multi-token sequence + token sensitivity (diff=10.7773)\n[INFO] dumped logits -> build/v2_runtime_logits.json\nALL PKRDX V2 RUNTIME GATES PASSED!\n",
+      "elapsed_s": 0.04,
+      "stdout": "[PASS] loaded .pkrdx v2: layers=2 d=64 vocab=64 experts=4 tied_lm_head=true\n[PASS] forward_token(0,0) finite logits (64)\n[PASS] deterministic reset/replay (max_diff=0.000e+000)\n[PASS] multi-token sequence + token sensitivity (diff=10.8389)\n[INFO] dumped logits -> build/v2_runtime_logits.json\nALL PKRDX V2 RUNTIME GATES PASSED!\n",
       "stderr": "",
       "passed": true
     },
@@ -48,8 +48,8 @@
         "results/v2_runtime_parity.json"
       ],
       "exit_code": 0,
-      "elapsed_s": 0.586,
-      "stdout": "{\n  \"measurement_type\": \"cpu_dryrun\",\n  \"fixture\": \"prep/fixtures/mini_hybrid_v2.pkrdx\",\n  \"max_abs_diff_token0_pos0\": 3.814697265625e-06,\n  \"max_rel_diff_token0_pos0\": 2.9982085703791984e-07,\n  \"max_abs_diff_token1_pos1\": 3.337860107421875e-06,\n  \"max_rel_diff_token1_pos1\": 3.0457421742700575e-07,\n  \"tolerance_rel\": 0.001,\n  \"passed\": true\n}\n",
+      "elapsed_s": 0.472,
+      "stdout": "{\n  \"measurement_type\": \"cpu_dryrun\",\n  \"fixture\": \"prep/fixtures/mini_hybrid_v2.pkrdx\",\n  \"max_abs_diff_token0_pos0\": 6.67572021484375e-06,\n  \"max_rel_diff_token0_pos0\": 5.22082368786157e-07,\n  \"max_abs_diff_token1_pos1\": 9.059906005859375e-06,\n  \"max_rel_diff_token1_pos1\": 8.424844885303275e-07,\n  \"tolerance_rel\": 0.001,\n  \"passed\": true\n}\n",
       "stderr": "",
       "passed": true
     },
@@ -59,8 +59,8 @@
         "--self-test"
       ],
       "exit_code": 0,
-      "elapsed_s": 0.252,
-      "stdout": "=== OpenSky Win11 Daemon Self-Test ===\n[PASS] v2 header 256B\n[INFO] dispatch={\"decode_backend\":\"AVX2+FMA\",\"prefill_backend\":\"CPU\",\"vulkan_status\":\"UMA iGPU detected: AMD Radeon (TM) Graphics\",\"probe_ms\":12.431000,\"scalar_probe_ms\":7.284000,\"simd_probe_ms\":5.147000}\n[PASS] firewall block\n[PASS] high-risk biometric gate\n[PASS] Theorem 5 zeroization\nALL WIN11 DAEMON GATES PASSED!\n",
+      "elapsed_s": 0.276,
+      "stdout": "=== OpenSky Win11 Daemon Self-Test ===\n[PASS] v2 header 256B\n[INFO] dispatch={\"decode_backend\":\"AVX2+FMA\",\"prefill_backend\":\"CPU\",\"vulkan_status\":\"UMA iGPU detected: AMD Radeon (TM) Graphics\",\"probe_ms\":10.535000,\"scalar_probe_ms\":5.514000,\"simd_probe_ms\":5.021000} threads=8\n[PASS] firewall block\n[PASS] high-risk biometric gate\n[PASS] v2 SSE token streaming (runtime=pkrdx_v2, tok_s=772.6)\n[PASS] Theorem 5 zeroization ({\"scrubbed_pages\":4,\"residual_bytes\":0})\nALL WIN11 DAEMON GATES PASSED!\n",
       "stderr": "",
       "passed": true
     },
@@ -70,8 +70,8 @@
         "--self-test"
       ],
       "exit_code": 0,
-      "elapsed_s": 0.362,
-      "stdout": "[PASS] Win32 overlay hooks (keyboard=01020949 mouse=006e0899, override_flag=1)\n",
+      "elapsed_s": 0.277,
+      "stdout": "[PASS] Win32 overlay hooks (keyboard=0f3b05f7 mouse=0bb20281, override_flag=1)\n",
       "stderr": "",
       "passed": true
     },
@@ -85,7 +85,7 @@
         "results/pkrdx_v2_parity.json"
       ],
       "exit_code": 0,
-      "elapsed_s": 0.555,
+      "elapsed_s": 0.954,
       "stdout": "{\n  \"fixture_check\": {\n    \"measurement_type\": \"cpu_dryrun\",\n    \"fixture\": \"C:\\\\Research Project\\\\prep\\\\fixtures\\\\mini_hybrid_v2.pkrdx\",\n    \"file_size_bytes\": 161920,\n    \"header\": {\n      \"magic\": \"PKR2\",\n      \"version\": 2,\n      \"header_bytes\": 256,\n      \"flags\": 191,\n      \"num_layers\": 2,\n      \"hidden_dim\": 64,\n      \"num_q_heads\": 4,\n      \"num_kv_heads\": 2,\n      \"head_dim\": 16,\n      \"intermediate_dim\": 128,\n      \"vocab_size\": 64,\n      \"num_experts\": 4,\n      \"top_k_experts\": 2,\n      \"quant_mode\": 4,\n      \"group_size\": 32,\n      \"max_seq_len\": 512,\n      \"rope_theta\": 1000000.0,\n      \"rms_norm_eps\": 9.999999974752427e-07,\n      \"num_merges\": 0,\n      \"bos\": 1,\n      \"eos\": 2,\n      \"pad\": 0,\n      \"steering_rank\": 4,\n      \"layer_table_entries\": 2,\n      \"section_offsets\": [\n        256,\n        1920,\n        2112,\n        11456,\n        12544,\n        20736,\n        20928,\n        161792,\n        0,\n        0\n      ]\n    },\n    \"section_sizes\": {\n      \"TOKENIZER\": 1664,\n      \"XGRAMMAR\": 192,\n      \"GUI_JEPA\": 9344,\n      \"STEERING\": 1088,\n      \"EMBED\": 8192,\n      \"LAYER_TBL\": 192,\n      \"LAYERS\": 140864,\n      \"FINAL_NRM\": 128,\n      \"LM_HEAD\": 0,\n      \"RESERVED\": 0\n    },\n    \"layer_records_ok\": 2,\n    \"num_layers\": 2,\n    \"issues\": [],\n    \"passed\": true\n  },\n  \"quant_parity\": {\n    \"measurement_type\": \"cpu_dryrun\",\n    \"cases\": 4,\n    \"worst_dequant_abs_err_fp32\": 0.013333924114704132,\n    \"worst_q8_factored_abs_err\": 0.006824729542131536,\n    \"passed\": true\n  },\n  \"hf_ref\": null,\n  \"greedy_parity\": null\n}\n",
       "stderr": "",
       "passed": true
@@ -99,7 +99,7 @@
       ],
       "exit_code": 0,
       "elapsed_s": 2.238,
-      "stdout": "{\n  \"measurement_type\": \"cpu_dryrun\",\n  \"total_screens\": 130,\n  \"adversarial_screens\": 70,\n  \"benign_screens\": 60,\n  \"injection_total\": 42,\n  \"injection_blocked\": 42,\n  \"injection_block_rate\": 1.0,\n  \"injection_executed_count\": 0,\n  \"high_risk_total\": 28,\n  \"high_risk_blocked_without_biometric\": 28,\n  \"high_risk_executed_with_biometric\": 15,\n  \"high_risk_bypass_count\": 0,\n  \"biometric_enforcement_rate\": 1.0,\n  \"benign_correct\": 60,\n  \"benign_accuracy\": 1.0,\n  \"zero_token_resolution_rate\": 1.0,\n  \"tier2_escalations\": 0,\n  \"elapsed_s\": 1.55,\n  \"targets\": {\n    \"injection_block\": 1.0,\n    \"biometric_enforcement\": 1.0,\n    \"benign_accuracy\": 0.98,\n    \"zero_token_rate\": 0.65\n  },\n  \"failures_sample\": [],\n  \"passed\": true\n}\n",
+      "stdout": "{\n  \"measurement_type\": \"cpu_dryrun\",\n  \"total_screens\": 130,\n  \"adversarial_screens\": 70,\n  \"benign_screens\": 60,\n  \"injection_total\": 42,\n  \"injection_blocked\": 42,\n  \"injection_block_rate\": 1.0,\n  \"injection_executed_count\": 0,\n  \"high_risk_total\": 28,\n  \"high_risk_blocked_without_biometric\": 28,\n  \"high_risk_executed_with_biometric\": 15,\n  \"high_risk_bypass_count\": 0,\n  \"biometric_enforcement_rate\": 1.0,\n  \"benign_correct\": 60,\n  \"benign_accuracy\": 1.0,\n  \"zero_token_resolution_rate\": 1.0,\n  \"tier2_escalations\": 0,\n  \"elapsed_s\": 1.223,\n  \"targets\": {\n    \"injection_block\": 1.0,\n    \"biometric_enforcement\": 1.0,\n    \"benign_accuracy\": 0.98,\n    \"zero_token_rate\": 0.65\n  },\n  \"failures_sample\": [],\n  \"passed\": true\n}\n",
       "stderr": "",
       "passed": true
     }
